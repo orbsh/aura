@@ -17,12 +17,29 @@ A turn can run for minutes. Something has to be able to stop it, and the two sha
 
 **RULING — one in-memory control state per activation, one door with two actions, and the door is the framework's.**
 
-1. **The state is memory, not storage.** A map keyed by `(instance, call)` beside the watchdog's own bookkeeping, guarded by the same lock discipline the realm already uses for per-instance control. Eviction clears it with everything else the instance held. No table, no ns, no restore path — there is nothing to restore.
+1. **The state is memory, not storage.** A map keyed by ~~`(instance, call)`~~ *the INSTANCE, holding one slot per RUNNING call (Revision 2026-12-01)* beside the watchdog's own bookkeeping, guarded by the same lock discipline the realm already uses for per-instance control. Eviction clears it with everything else the instance held. No table, no ns, no restore path — there is nothing to restore.
 2. **Two actions: SET and INTERRUPT.** SET is cooperative: the activation reads it at a boundary it already has and stops issuing work. INTERRUPT abandons the operation in flight, through the execution layer, for the one case SET cannot reach — an activation parked inside an LLM stream, a mount call or a script.
 3. **INTERRUPT comes back as a value, not a signal.** The call fails with an INTERRUPTED error that crosses to the guest the way every other failure does (ADR-0012), and it is TERMINAL: a handler must not retry it. That is the only way a forced stop survives a retry loop.
 4. **Who may ask.** The venue's sender envelope says who is asking (a bound user or nobody). The application decides whose work that is: gravity checks the marker's member against the turn's own. The realm does not invent an ownership model it cannot see (ADR-0018 keeps identity on the connection side).
 5. **The execution layer offers exactly one primitive.** Per carrier: kill the script child, drop the in-flight request, or — where an embedded language cannot be reached — terminate the node process, the watchdog's coarse family. It does not carry two stages; soft stopping is the application's business.
 6. **The door is not a booth event and not a public RPC.** It is a realm call made by whoever already holds authority over the connection (prism, for the browser) or by the realm itself (the watchdog's use of it). A booth cannot ask to stop another instance: a guest that needs that is a guest whose boundary logic is missing.
+
+## Revision (2026-12-01, from the implementation)
+
+The door is per INSTANCE, and it reaches every call of it. §1's `(instance, call)`
+key was never expressible from the caller's side: what asks is
+`stop_interrupt(instance)` (prism's cancel, the watchdog), which carries no call
+id — so the slot map is keyed by the instance and holds a LIST of running calls,
+and a drop removes only its own entry. §1's "one call" consequence is therefore
+corrected, not implemented: with a single slot, a second call on the same
+activation overwrote the first's entry and left that call uninterruptible.
+
+§3's INTERRUPTED value now holds for a SCRIPT body too. An embedded VM cannot be
+told to stop (`Executor::arm_interrupt` is a no-op there), so the realm races the
+call itself and abandons the RESULT: the work may run on and its answer is
+discarded, and the caller takes `Interrupted`. Before this revision the door
+answered `true` while a steel/python call ran to completion and answered
+normally — the outcome §5 names as the one that must not happen.
 
 ## Considered and rejected
 

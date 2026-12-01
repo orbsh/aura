@@ -50,8 +50,9 @@ tick 形状的界。没有亚毫秒或精确墙钟保证；没有消费者需要
 队列同时承载两种条目：
 
 - **投递型条目** `(deliver_at, target, tag, durable)`——唤醒一个
-  摊位，投递 `__on_timer` 作业（插话检查、压缩唤醒、cron）。持久型
-  写 StateStore 保留名字空间，`on_wake` 恢复路径重新 `insert_at`。
+  摊位，投递 `__on_timer` 作业（插话检查、压缩唤醒、cron）。持久型写成
+  ns 27 的 `TimerEntry` 行，由驱动在 boot 时重新武装（原文的
+  `StateStore`/`on_wake` 形态已被勘误取代）。
 - **回收型条目** `(deliver_at, target, kind)`——没有人会来了，
   收回资源（idle-TTL 驱逐、执行看门狗）。到期动作不是投递作业，
   而是 `evict_instance`（on_sleep + executor 丢弃；看门狗场景对
@@ -154,7 +155,7 @@ evictor 任务仅保留 `pending_calls` 的 deadline 扫描（其自身也是
 - `last_activity` 仍是最后到达的观测面；它不再决定驱逐（见 §3c）。
   定时器在摊位侧就是普通作业。
 - 每个条目不再派生异步任务（不 `tokio::spawn` + `sleep`）：每 realm
-  一个驱动任务服务所有条目，持久型条目经 `on_wake` 恢复。
+  一个驱动任务服务所有条目，持久型条目在 boot 时从 ns 27 表恢复。
 
 ## Why Not
 
@@ -188,3 +189,11 @@ evictor 任务仅保留 `pending_calls` 的 deadline 扫描（其自身也是
   5 秒 evictor tick 不再扫描 wheel。
 - 定时分辨率为 level 0（1 ms 量化，其上叠加调度延迟）；没有 tick
   界，也没有亚毫秒或精确墙钟保证。
+
+## 勘误（2026-12-01，随持久层落地）
+
+上面的正文是决策当时的记录；其中两处机制写的是一个已不存在的 store 与 hook，另有一条决定尚未实现。
+
+- **持久层是 ns 27 的 `TimerEntry` 表，不是 `StateStore`。** 原文的「写 StateStore 保留名字空间，`on_wake` 恢复路径重新 `insert_at`」、§4 的「持久型条目经 `on_wake` 恢复」以及 Consequences 里的「激活/`on_wake` 序列」描述的都是 2026-09-22 的形态。`TimerDriver::run` 在命令循环之前从表里恢复一次；没有 `on_wake` 恢复路径，仓库里也没有 `StateStore`。
+- **驱逐现在放过持久投递。** 代码原先取消被驱逐实例的全部条目，连 ns 27 的行一起删——50 分钟唤醒活不过 5 分钟驻留，正是 §1 引入这一层的用例。`cancel_kind` 现在跳过持久的 `Deliver`；回收型条目与普通投递仍随实例死亡。
+- **合并没有实现。** 「同一目标的多个到期定时器合并成一个携带到期 tag 列表的作业」不是驱动的行为：每次到期各自一次 `__on_timer`，只带一个 tag。记在这里作为未完成项，而不是现状。

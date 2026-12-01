@@ -61,9 +61,9 @@ The queue holds two entry kinds:
 
 - **Deliver entries** `(deliver_at, target, tag, durable)` — wake a
   booth by delivering a `__on_timer` job (interrupt checks,
-  compression wakes, cron). Durable entries are written to the
-  StateStore's reserved namespace and re-`insert_at`-ed in the
-  `on_wake` restore path.
+  compression wakes, cron). Durable entries are `TimerEntry` rows at ns 27,
+  re-armed by the driver at boot (the `StateStore`/`on_wake` shape named in the
+  original text is superseded — see the errata).
 - **Reclaim entries** `(deliver_at, target, kind)` — nobody is
   coming; take the resources back (idle-TTL eviction, execution
   watchdog). The expiry action is NOT a job delivery but
@@ -87,9 +87,9 @@ Deliver entries follow the ordinary job path:
   as long as the booth keeps asking — no "self-feeding immortal"
   residency.
 - **Persistence question — timers do NOT survive eviction, by default.** A timer is in-memory scheduling state like a queue, and a booth's durable truth lives in its declared collections. But two krystallizer cases need timers to outlive eviction: the 50-minute compression wake and cron. Therefore a timer may be registered as **durable**: a row in the realm's timer table `TimerEntry` at ns 27, in the event plane's band (ADR-0040), keyed by due time so that one range read rebuilds the wheel at boot and a due scan after a restart finds everything that came due while nothing was running. This is where the durability that this record once hung on `StateStore` lives — that store no longer exists (ADR-0026 §3), and the timer row is plane data (when to wake an instance), not booth data, so it does not belong in any type's ns either. In-memory timers die with eviction — the cheap default for short windows (interrupt checks) where a cold re-arm on the next real event is correct.
-- **Coalescing**: multiple due timers for one target coalesce into one
-  job with a list of due tags — a burst of scheduled checks costs one
-  wake, not N.
+- ~~**Coalescing**: multiple due timers for one target coalesce into one
+  job with a list of due tags~~ *Not implemented (2026-12-01): each expiry is
+  its own `__on_timer` wake carrying one tag — see the errata.*
 
 ### 2. Cancel and re-arm
 
@@ -208,7 +208,7 @@ is deleted — eviction is timer-driven, O(expiry) not O(instances).
   booth side.
 - No async runtime timer per entry (no `tokio::spawn` + `sleep` per
   timer): one driver task per realm serves every entry, and durable
-  entries restore through `on_wake`.
+  entries restore from the ns-27 table at boot.
 
 ## Why Not
 
@@ -251,3 +251,25 @@ is deleted — eviction is timer-driven, O(expiry) not O(instances).
 - Timer resolution is level-0 (1 ms quantisation, scheduler latency on
   top); there is no tick bound and no sub-millisecond or
   exact-wall-clock guarantee.
+
+## Errata (2026-12-01, the durable tier as built)
+
+The body above is the record as decided; two mechanisms in it were written
+against a store and a hook that no longer exist, and one decision is not
+implemented.
+
+- **The durable store is the ns-27 `TimerEntry` table, not `StateStore`.** The
+  "StateStore's reserved namespace / `on_wake` restore path" wording, §4's
+  "entries restore through `on_wake`", and the Consequences line about an
+  "activation/`on_wake` sequence" all describe the 2026-09-22 shape.
+  `TimerDriver::run` restores ONCE, from the table, before its command loop;
+  there is no `on_wake` restore and no `StateStore` in the tree.
+- **Eviction now spares a durable delivery.** The code cancelled every entry
+  targeting an evicted instance, which deleted the ns-27 row — a 50-minute wake
+  could not outlive a 5-minute residency, the exact case §1 introduces the tier
+  for. `cancel_kind` now skips a durable `Deliver`; reclaim entries and ordinary
+  deliveries still die with the instance.
+- **Coalescing is NOT implemented.** "Multiple due timers for one target
+  coalesce into one job with a list of due tags" is not what the driver does:
+  each expiry is its own `__on_timer` wake carrying one tag. Recorded as an open
+  item, not as current behaviour.

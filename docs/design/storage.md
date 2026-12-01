@@ -5,107 +5,17 @@
 
 ## 3. 存储架构
 
-### 3.1 存储引擎抽象：Trait 分离
+### 3.1 存储面：一个 okm 引擎，一个目录
 
-Aura 的存储层通过两个 trait 实现引擎可插拔——存储引擎（KV 读写）和分发层（多节点协调）正交组合。
+Aura 不在 okm 之下再造一层存储抽象。`aura-realm` 只绑定 okm 的引擎句柄，往下的一切都走 okm 的 `VirtualStorage` / `Collection` 接口——单实例（ADR-0025 Plan A）、值是原生 `DynamicValue` 而非序列化文本（ADR-0018）。
 
-#### AuraStorage：统一二进制存储接口
+**引擎选项只有两个**：`memory`（测试与临时 realm）与 `fjall`（本地单目录）。`slate` 只有配置形状：`Engine` 的 `TryFrom` 对它的回答是「随 okm adapter 落地」，PLAN Phase 4 记着这一项，没有任何代码路径打开它。
 
-```rust
-use async_trait::async_trait;
+**一个 realm 一个前缀，不是一个实例。** 所有 realm 共享同一个 okm 引擎与同一个 fjall 目录，靠 realm id 的 `[u32 BE]` 前缀隔离（ADR-0050 §2）。`MqStore { prefix, inner }` 的 `for_realm` / `namespaced` 只在 `inner` 上拼前缀，不打开第二个数据库——fjall 对同一目录是按进程加锁的，第二次 `open` 直接 `Locked`（见本页 §3.7 的配置面）。
 
-#[derive(Debug)]
-pub enum StorageOp {
-    Put(Vec<u8>, Vec<u8>),
-    Delete(Vec<u8>),
-}
+**表的定义住在代码里**：`#[derive(KeyEncode, DocumentEncode)]` + `#[ok_ns(N)]` + `#[ok_index]` / `#[ok_reduce]`，schema 是编译期 DDL；脚本声明的 collections 走运行时路径（okm-dynamic 的 `DynamicCollection`），与静态路径写同样的字节（okm ADR-0025 的 byte-equality 契约）。键/值布局的权威表在 `event-flow.md` §7。
 
-/// 统一二进制存储抽象，抹平 Fjall（同步）与 SlateDB（异步）的差异
-#[async_trait]
-pub trait AuraStorage: Send + Sync {
-    async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError>;
-    async fn write_batch(&self, ops: Vec<StorageOp>) -> Result<(), StorageError>;
-    async fn prefix_scan(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError>;
-}
-```
-
-#### 双轨实现
-
-| 实现 | 引擎 | 包装方式 | 适用场景 |
-|:--|:--|:--|:--|
-| `FjallEngine` | Fjall → 本地 NVMe | `tokio::task::spawn_blocking` 包裹同步 I/O | 私有部署，亚毫秒延迟 |
-| `SlateEngine` | SlateDB → S3 | 天生 `async/await`，直接对接 Tokio | 云原生，无状态计算 |
-
-```rust
-// FjallEngine：同步阻塞 → spawn_blocking 异步包装
-pub struct FjallEngine { keyspace: fjall::Keyspace }
-
-#[async_trait]
-impl AuraStorage for FjallEngine {
-    async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
-        let ks = self.keyspace.clone();
-        let key = key.to_vec();
-        tokio::task::spawn_blocking(move || {
-            ks.get(&key).map_err(|e| StorageError::Fjall(e.to_string()))
-        }).await.map_err(|e| StorageError::TaskJoin(e.to_string()))?
-    }
-    // write_batch / prefix_scan 类似，均用 spawn_blocking 包裹
-}
-
-// SlateDB：原生异步，直接对接
-pub struct SlateEngine { db: Arc<slatedb::Db> }
-
-#[async_trait]
-impl AuraStorage for SlateEngine {
-    async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
-        self.db.get(key).await.map_err(|e| StorageError::Slate(e.to_string()))
-    }
-    // write_batch / prefix_scan 直接调用 SlateDB async API
-}
-```
-
-#### AuraCollection：OKM 与存储引擎的绑定容器
-
-OKM 的 `TypedCollection` 通过 `Arc<dyn AuraStorage>` 绑定到具体引擎。上层业务代码通过 `#[derive(KvEncode)]` 声明实体，宏在编译期生成 Key 编码，AuraCollection 负责与底层引擎的读写交互：
-
-```rust
-pub struct AuraCollection<T> {
-    pub storage: Arc<dyn AuraStorage>,  // FjallEngine 或 SlateEngine，运行时切换
-    _marker: PhantomData<T>,
-}
-
-impl<T> AuraCollection<T> where T: Serialize + DeserializeOwned + EntityKeyGenerator {
-    pub async fn save(&self, entity: &T) -> Result<(), StorageError> {
-        let key = entity.generate_compiled_key();
-        let value = bincode::serialize(entity).unwrap();
-        self.storage.write_batch(vec![StorageOp::Put(key, value)]).await
-    }
-
-    pub async fn find(&self, key_spec: &T) -> Result<Option<T>, StorageError> {
-        let key = key_spec.generate_compiled_key();
-        match self.storage.get(&key).await? {
-            Some(bytes) => Ok(Some(bincode::deserialize(&bytes).unwrap())),
-            None => Ok(None),
-        }
-    }
-}
-```
-
-→ OKM 的完整 proc macro 实现见 [OKM 项目](https://github.com/orbsh/okm)。
-
-#### 分发层：已裁决不引入共识
-
-多节点协调不做 Raft/Paxos（openraft 已明确暂停，无回归条件）。当前口径：
-
-- **引擎内部元数据每节点独立**：booth 注册表、shard map、配置住在本节点自己的存储里（ADR-0025 后即数据面 okm 实例），由控制平面单点写入，节点缓存读取（见 [partitioning.md §5](partitioning.md)）——单一逻辑写入者使共识失去必要性。
-- **联邦节点间走 well-known 协议认证**：节点互不共享存储、不共享共识日志；身份经 well-known 协议（公钥/证书，ADR-0015 节点身份形态）认证后按节点信任交互；数据面隔离只按 realm 机制（Phase 3.6，ADR-0028 改名；绑定维度是应用决定，PLAN 4.10），不预设用户维度。
-- **用户数据跟随所属节点**：用户登录到另一节点时，其历史数据不在该节点——数据主权绑定所属节点，不做登录信息的全局同步。
-
-共识不通过「出现第二个写入者」触发——联邦内部没有这个路径：多控制面部署是方向性倒退（推翻联邦而非扩展点）；引擎内部元数据保持控制平面只写面（只有控制平面能写），写入者永远单一；「全局唯一配置」在联邦语义下不存在——每节点独立是裁决而非缺陷。若未来整体转向逻辑单集群架构，那是推翻 ADR-0013 的新裁决，不是本架构内的扩展点。原 `Distribution` trait（`propose(cmd)` Raft 提案接口）已随本裁决删除。
-
-**摊位完全不感知底层引擎**——`ctx.store.emit` 的指令形态不变，底层是 Fjall 同步返回还是 SlateDB 从 Block Cache 命中，对摊位透明。
-
-→ 两条架构路径的完整对比见 [KV 存储引擎架构 §11](https://github.com/orbsh/wiki/blob/main/kv-storage-engine.md#11-两条架构路径fjall-vs-slatedb)。三引擎（Fjall/SlateDB/SurrealKV）的 API 差异和选型指南见 [KV 存储引擎架构 §三引擎 API 对比](https://github.com/orbsh/wiki/blob/main/kv-storage-engine.md#三引擎-api-对比fjall--slatedb--surrealkv)。
+**为什么没有并行存储抽象**：okm 本身就是那层封装。再造一个 `ByteStore` 只会把「绑定哪个引擎」变成两处决定，而 ADR-0030 已经把句柄语义（`&self` 写、无外层 Mutex）钉在 okm 上。旧版本节描述的 `AuraStorage` trait、`FjallEngine`/`SlateEngine` 双轨、`AuraCollection` 与 bincode 值编码从未落地，随 ADR-0025 Plan A 一并作废。
 
 ### 3.2 为什么不用 SQL/Redis
 
@@ -140,7 +50,9 @@ impl<T> AuraCollection<T> where T: Serialize + DeserializeOwned + EntityKeyGener
 
 **Lua 脚本的工程断层**：Redis 为挽救吞吐量引入的 Lua 脚本，除了单线程死锁风险外，还导致主技术栈（Rust/Go）与脚本层发生工程学与调试断层——失去强类型保护、单元测试和 IDE 感知提示。
 
-### 3.3 摊位读写 API：ctx.store.emit（单 API）摊位的持久化面只有一套 API——`ctx.store.emit(op)`，携带 okm Collection 指令作用于**本类型声明的 collections**（ADR-0026 §3）：存储隔离在类型层，每个摊位类型占一个真实 okm ns，类型声明的 collections 的 schema 随 interface_schema 上传持久化；实例是类型 ns 内的 document。旧的 `ctx.state` 每实例一份平铺字段文档（`ctx_state_get/set/delete` 点读写）已退役——点模型无法承载 scan/index/reduce，被 collection 接口面取代。独立 meta 实例与 `ctx.metadata` 已随 ADR-0025 撤销：摊位定义是数据面 okm 实例里的 `BoothDef` 表（ns 31，ADR-0040 分段后），注册表/分片映射等是引擎内部结构，不对摊位暴露读写面。**登录状态不在别处**：用户数据（含登录态/历史）绑定所属节点，登录其它节点 = 该节点没有此用户的数据，不做全局同步——跨节点只按 well-known 协议认证身份。
+### 3.3 摊位读写 API：ctx.store.emit（单 API）
+
+摊位的持久化面只有一套 API——`ctx.store.emit(op)`，携带 okm Collection 指令作用于**本类型声明的 collections**（ADR-0026 §3）：存储隔离在类型层，每个摊位类型占一个真实 okm ns，类型声明的 collections 的 schema 随 interface_schema 上传持久化；实例是类型 ns 内的 document。旧的 `ctx.state` 每实例一份平铺字段文档（`ctx_state_get/set/delete` 点读写）已退役——点模型无法承载 scan/index/reduce，被 collection 接口面取代。独立 meta 实例与 `ctx.metadata` 已随 ADR-0025 撤销：摊位定义是数据面 okm 实例里的 `BoothDef` 表（ns 31，ADR-0040 分段后），注册表/分片映射等是引擎内部结构，不对摊位暴露读写面。**登录状态不在别处**：用户数据（含登录态/历史）绑定所属节点，登录其它节点 = 该节点没有此用户的数据，不做全局同步——跨节点只按 well-known 协议认证身份。
 
 ```rust
 // Booth 状态（数据面 okm 实例：本地 Fjall 或 SlateDB+S3）
@@ -171,19 +83,16 @@ ctx.store.emit(get_document("counters", key))        // 读一个 document
 联邦节点之间：well-known 协议认证身份，无共享存储、无共识日志、无全局登录同步
 ```
 
-### 3.5 Fjall vs SlateDB
+### 3.5 Fjall 与 SlateDB 的现状
 
-- **Fjall 的定位**：纯 Rust LSM-Tree 存储引擎，进程内嵌入，零网络开销。ADR-0025 后为单一 okm 实例（booth 定义并入数据面）。
+- **Fjall 是唯一建成的引擎**：纯 Rust LSM-Tree，进程内嵌入，零网络开销；单节点、单目录、单 okm 实例（ADR-0025 Plan A：booth 定义并入数据面）。
+- **SlateDB + S3 只有配置形状**：okm 侧的 adapter 未落，`engine "slate"` 能在 kdl 里解码，`Engine` 的 `TryFrom` 会拒绝它并指向 okm adapter。它不是默认路径，也还不能运行。
+- **强一致复制不在本架构内**：ADR-0013 的联邦裁决下，状态不跨节点复制，数据留在它的家节点；确实需要 TiDB/FoundationDB 语义的场景是另一套系统，不在这里自建。
+- **单 API**：`ctx.store.emit` 是摊位唯一的持久化面（ADR-0026 §3），定义与注册表住在同一实例，不对摊位暴露第二套 API。
 
-- **Booth 状态复制的正确方案**：
-  - 默认：SlateDB + S3（S3 处理复制，成本低 20 倍）
-  - 延迟敏感：TiDB 模式（每个 Booth = 一个 Raft Group，写放大固定 3x）——外部现成方案，非默认路径
+→ 引擎对比的立场见 wiki：`kv-storage-engine.md`（Fjall / SlateDB / SurrealKV）与 `redis-critique.md`。
 
-- **单 API 单实例**：`ctx.store.emit` 是摊位唯一的持久化面（ADR-0026 §3）；摊位定义等引擎内部元数据住在同一个 okm 实例（ADR-0025），不对摊位暴露第二套 API。
-
-→ 详见 [Redis 批判：RESP 协议 vs 二进制序列化](https://github.com/orbsh/wiki/blob/main/redis-critique.md#8-resp-协议-vs-二进制序列化嵌入式架构的物理优势)。Fjall 的 API 设计和与其他引擎的对比见 [KV 存储引擎架构 §三引擎 API 对比](https://github.com/orbsh/wiki/blob/main/kv-storage-engine.md#三引擎-api-对比fjall--slatedb--surrealkv)。
-
-### 3.6 SlateDB + S3 模式（默认推荐）
+### 3.6 SlateDB + S3：形状已定，adapter 未落
 
 ```
 [Client] → [无状态 gRPC Pod] → [SlateDB] → [S3 桶]
@@ -191,31 +100,33 @@ ctx.store.emit(get_document("counters", key))        // 读一个 document
           任意 Pod 可服务（S3 是真理源）
 ```
 
-**为什么是默认推荐**：写入性能与 Fjall 相同（都是 MemTable 攒批），但 S3 处理复制（成本低 20 倍），计算节点无状态，运维最简单。Fjall 仅在不能用 S3 时（私有化、离线）考虑，且在大 Value 场景（KV 分离）、复杂本地事务、极致本地性能方面有结构性优势。Fjall 官方无 S3 支持计划。
+这张图是**目标形态**，不是现状：本仓库没有任何代码路径打开 SlateDB。它成立的前提是 okm 提供 S3-backed 引擎，届时 `ctx.store.emit` 的指令形态不变（存储隔离在类型 ns，与引擎无关）。
 
-**Booth 状态读写**：`ctx.store.emit` 指令形态不变。SlateDB 的 Block Cache 命中时延迟仍在 μs 级（热数据），未命中时退化为 ms（S3 Range Get）。Agent 场景的热数据（最近对话）天然驻留 Block Cache，冷数据（历史记录）的 ms 级延迟可接受。
+选它的理由仍成立：写入与 Fjall 同为 MemTable 攒批，复制交给 S3；命中 Block Cache 的热数据仍是 μs 级，冷数据退化为 S3 Range Get 的 ms 级——Agent 场景（最近对话热、历史冷）可接受。代价要写明：SlateDB 的 WAL 在本地盘，flush 到 S3 之前的窗口丢失即真丢失。
 
-**Durability**：SlateDB 的 WAL 在本地磁盘，节点磁盘丢失时需等 S3 flush 完成才能恢复——flush 前的窗口期存在数据丢失风险。对于 Agent 场景（对话数据可重建），这个风险通常可接受。
-
-若未来某场景确需摊位状态强一致复制（TiDB 模式），直接落 TiKV/FoundationDB 等现成机制，不在本架构内自建——Openraft 状态机挂载 Fjall 的分析见 [共识协议文档](https://github.com/orbsh/wiki/blob/main/consensus-protocol.md)。
-
-### 3.7 配置与工作量评估
-
-**配置示例**（Phase 4 已落地的两实例模型）：
+### 3.7 配置面：一个存储平面
 
 ```kdl
-// aura.kdl：node / data / meta 三平面；data 与 meta 是两个独立 okm 实例，引擎各自可选（fjall | slate）
-// 单节点：两实例都跑 fjall，不同目录；无 distribution/raft 配置项
+// aura.kdl：node / data 两个块；没有 meta 块（ADR-0025 Plan A 撤了第二实例）
+node {
+    id "home-node"
+    realm "main"
+}
+data {
+    engine "fjall"      // memory | fjall；slate 会在 TryFrom 处被拒绝
+    path "/var/lib/aura"
+}
 ```
 
-**实现工作量**（Engine 层已落地；Distribution 不再实现）：
+**状态**：`RootConfig` 的解析器已落地（knus），但 CLI 目前恒用 `EngineConfig::default()`、不读配置文件，`Engine::start` 也恒开 `main` realm——`node.realm` 这个字段还没有消费者。PLAN Phase 4 记着这条。
 
 | 任务 | 状态 | 说明 |
 |:--|:--|:--|
-| `AuraStorage` trait + FjallEngine / SlateEngine | ✅ 已落地 | okm 两实例绑定，引擎可选 |
-| Distribution trait / RaftDist | ❌ 已删除 | ADR-0013：联邦架构内没有通向共识的路径 |
-| 配置加载（aura.kdl 两实例） | ✅ 已落地 | knus 解析，未知引擎启动报错 |
-| 摊位层适配 | 0 | ctx.store.emit 指令形态不变 |
+| okm 引擎绑定（`VirtualStorage` / `Collection`） | ✅ 已落地 | 单实例、单目录、realm 前缀隔离 |
+| Distribution / Raft | ❌ 已删除 | ADR-0013：联邦架构里没有通向共识的路径 |
+| `aura.kdl` 解析器 | ✅ 已落地 | `RootConfig`；无 `meta` 块 |
+| CLI 读取配置 / `node.realm` 生效 | ❌ 未落 | CLI 恒用默认配置；改 realm 需先接这条 |
+| 摊位层适配 | 0 | `ctx.store.emit` 指令形态不变 |
 
 ### 3.8 用户意志主导的多模态路由机制（User-Driven Polyglot Routing）
 

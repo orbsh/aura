@@ -318,6 +318,8 @@ struct WildcardRoute {
 
 **分发路径（Phase 4.5c 事件队列模型，已实现）**：
 
+> 下面这段是 4.5c step 2b 当时的形状，**不是现行实现**：`__default__` 兜底已随 ADR-0038/0042 撤销（缺 key 字段 = 畸形事件落 dead ring），写头是 `MqData` 的 `HighWater(seq)`（MqHead 已撤），`mq::append` 收 `&MqStore` 与 `&InstanceKey`。现行的解析链、去重键与投递以 [event-flow §6.1](event-flow.md) 为准。
+
 ```rust
 impl Realm {
     // emit 的投递目标不是实例的 queue，而是 (声明事件, partition) 事件队列。
@@ -716,16 +718,17 @@ Realm 分发时，对每个匹配的 Route 按 mode 分别处理：On 直接投�
 | 维度 | 选择 | 说明 |
 |------|------|------|
 | **可靠性** | at-least-once | 事件持久化在 okm 队列分区，消费端游标推进——不丢，可能重复。消费端需幂等 |
-| **realm** | realm 名（默认 "default"） | 场域按 realm 隔离，跨 realm 的事件不投递（ADR-0028 改名） |
+| **realm** | realm 名（引擎开的是持久化的 `main`，ADR-0050 §4） | 场域按 realm 隔离，跨 realm 的事件不投递（ADR-0028 改名） |
 | **顺序保证** | 因果一致性 | 如果 e1 因果先于 e2（e1 的处理导致 e2 的发射），则任何订阅者收到 e1 必在 e2 之前。无因果关系的并发事件可乱序 |
 
 **持久队列（4.5c step 2b 裁决）**：事件投递的存储形态是 okm 内嵌持久分区，不是内存 broadcast——
 
 ```
-[mq-data][event][part_id][time]      ← 事件被动落盘（emit 即持久，与 Booth 状态的主动保存同引擎）
-[mq-cursor][event][part_id][booth]   ← 每订阅实例一个游标
+[mq-data][event][instance_key_id][seq]        ← 事件落盘（emit 即持久，与摊位状态同引擎）
+[mq-cursor][event][instance_key_id][booth]    ← 每个订阅类型一个游标
 ```
 
+- 末段是**每切片的序列（计数器）**，不是墙钟：时间键会在同一毫秒内重复（后写覆盖前一行）且会倒退（落进已消费游标之下，永远读不到）——ADR-0041 §3 的理由。`part_id` 是它当时的名字，现在叫 `instance_key_id`（值仍是路由解析出的 instance key，一份事实一行、多类型各持游标）。
 - **Scale-to-zero 不丢触发**：实例被驱逐期间产生的事件留在队列里，重新激活后游标未动，积压照常送达（broadcast 模型下这些事件静默丢失——与「事件数据被动持久化」矛盾，已废弃）
 - **慢消费者积压可见**：积压是可计量的队列长度，不是 broadcast 的 Lagged 整段静默丢失；失效显式化优于静默
 - **跳到最新（skip-to-now）向下兼容**：积压过多时，消费端可按消息时间把游标直接推到最新——丢弃陈旧积压、立即处理新事件。兜底阀门，让「消费不及时」可以选择性放弃而不必逐条消化

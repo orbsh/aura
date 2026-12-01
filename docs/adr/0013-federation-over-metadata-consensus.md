@@ -74,3 +74,11 @@ consensus cluster. No consensus layer, no metadata sync.**
 > are type ns (storage) and instance serialization (routing). Node trust
 > rides ADR-0015 node identity. The two-instance meta narrative is also
 > superseded by ADR-0025 Plan A (one data-plane okm instance).
+
+> **Errata (2026-12-01):** the identity sentence in the Decision above
+> ("well-known protocol authentication", public key / certificate) is superseded
+> by ADR-0015 as rewritten 2026-11-20: a single bearer token presented at the
+> dial — no challenge, no signature, no keypair. Aura's gateway currently reads
+> the alias off the `Register` frame and checks no credential at all (`the
+> network is the boundary`), so "authentication" here is a deployment posture,
+> not a protocol step this engine performs.

@@ -873,7 +873,7 @@ Booth "一直存在"（逻辑上），按需激活/驱逐（物理上）。开�
 
 **投影摊位**：一个独立的摊位（如 DeptStatsBooth），按 dept_id 分片，`on("cart_updated")` 持续把用户级数据聚合到部门级状态。查询时直接读该摊位的状态。这是场域模型的自然延伸——投影摊位就是一个普通的事件接收摊位，不需要额外基础设施。原理与反应式架构的流计算预聚合一致：不查询时计算，而是持续监听事件流维护聚合状态。**ADR-0026 §3 后投影摊位只剩跨类型聚合一个用途**：同类型实例间的聚合 = 类型 ns 内的普通 scan/reduce，不再需要专门的投影摊位。
 
-**Arrow HTAP**：[Arrow 大一统 HTAP 引擎](https://github.com/orbsh/wiki/blob/main/arrow-unified-htap-engine.md) 解决了 ad-hoc 查询问题——Fjall 的 KV blob 可以通过 Arrow 列式化 + Polars 执行多维度扫描、过滤、聚合。适合报表、BI、后台管理等无法预先定义的查询场景。
+**Arrow HTAP**：[Arrow 大一统 HTAP 引擎](https://github.com/orbsh/wiki/blob/main/arrow-unified-htap-engine.md) 解决了 ad-hoc 查询问题——Fjall 的 KV blob 可以通过 Arrow 列式化 + Polars 执行多维度扫描、过滤、聚合。适合报表、BI、后台管理等无法预先定义的查询场景。这是**分析面的设想**：引擎本身只有单个 okm/fjall 实例，没有任何把 KV 导出成列式格式的路径；真要做，是在仓库之外读同一个目录。
 
 **Scatter-gather**：emit 一个查询事件，所有相关摊位实例各自响应 partial 结果，由汇总摊位收集。问题：不知道有多少实例、不知道何时收齐、延迟取决于最慢的实例。仅在实例数已知且少的场景使用。
 

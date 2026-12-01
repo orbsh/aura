@@ -125,6 +125,39 @@ pub async fn resolve_host_call(
                 .map(|_| serde_json::Value::Null)
                 .map_err(|e| e.to_string())
         }
+        // ADR-0016 §3b over the wire: the remote booth asks the control plane's wheel
+        // for a wake. `at_ms` is a DELAY from now (the caller computes it, as on the
+        // script face); `durable` picks the tier — a row in ns 27 outlives eviction
+        // AND a restart, which is what a remote carrier cannot do for itself.
+        HostOp::TimerRegister {
+            at_ms,
+            tag,
+            durable,
+        } => {
+            let at = std::time::Duration::from_millis(*at_ms);
+            let id = {
+                let realm = realm.lock().await;
+                if *durable {
+                    realm
+                        .timers
+                        .register_durable(instance.clone(), tag.clone(), at)
+                } else {
+                    realm
+                        .timers
+                        .register_deliver(instance.clone(), tag.clone(), at)
+                }
+            };
+            Ok(serde_json::json!({ "timer_id": id.0 }))
+        }
+        // Idempotent by contract: an unknown id is already fired or cancelled.
+        HostOp::TimerCancel { timer_id } => {
+            realm
+                .lock()
+                .await
+                .timers
+                .cancel(aura_realm::timer::TimerId(*timer_id));
+            Ok(serde_json::Value::Null)
+        }
     }
 }
 

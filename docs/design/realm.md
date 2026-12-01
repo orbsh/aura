@@ -8,24 +8,32 @@
 
 ### ctx 边界：什么在 ctx 上，什么不在
 
-注入摊位入口函数的 `ctx` 只收**实例身份相关 + 需要 Host 管控/记录**的运行时能力：
+注入摊位入口函数的 `ctx` 是**一个** ambient 对象（ADR-0043）。准入判据只有一条：**方向**——booth → host 的能力收在 ctx 上；host → booth 的东西是导出/return；部署面两者都不是。`ctx` 在装载期绑定一次，处理函数按裸名引用它，它**不是参数**（payload 走参数位）。
 
-| 在 ctx 上 | 职责 |
+| ctx 成员 | 职责 |
 |:--|:--|
-| `ctx.store.emit(op)` | 本类型声明的 collections（ADR-0026 §3；寻址绑定类型 ns，跨类型不可表达） |
-| `ctx.interface_schema` | 本类型持久化的 interface_schema 副本（对自身声明形状的反射） |
-| `ctx.invoke()` | 唯一受控调用面——超时、审计、限流、可观测收口于此（§5.13） |
+| `ctx.self` | 本次激活的身份（结构：类型 + 实例键；单例的键是空串，ADR-0042 的变体） |
+| `ctx.origin` | 这条投递的说话人；调用方直接寻址的作业没有这个名字 |
+| `ctx.emit(op)` | 场域发布（ADR-0043 §2）：落 MQ 面，按路由解析投递 |
+| `ctx.on(event, handler)` | 订阅原语，**仅激活期合法**（`@on` 是它的糖）；保留名折叠生命周期钩子（`__sleep`/`__wake`） |
+| `ctx.receives` | 本激活绑了什么（只读自省） |
+| `ctx.store(op)` | 本类型声明的 collections（ADR-0026 §3；寻址绑定类型 ns，跨类型不可表达） |
+| `ctx.store.frame(bytes)` | wasm 全能量路径：okm wire 帧直通类型 ns |
+| `ctx.schema(arg)` | 本类型持久化的 interface_schema 副本（**可调用**成员，不是数据属性） |
+| `ctx.invoke({type, key, handler, args})` | 唯一受控调用面——超时、审计、限流、可观测收口于此（§5.13） |
+| `ctx.iterate.start/next/dispose` | 流消费（ADR-0034）：游标按 `stream_id` 寻址，且只归发起它的实例 |
+| `ctx.timer.register/cancel` | 定时唤醒（ADR-0016）：命令式；`durable: true` 落 ns 27 表 |
+| `ctx.queue.depth` / `ctx.queue.skip_to_head` | 本实例队列的泄压阀（点读计数 / 游标推进） |
+| `ctx.stop.poll` / `ctx.stop.clear` | 协作式停止位（ADR-0047）：激活在自带边界上读 |
 
 不在 ctx 上的能力与其归属：
 
-- **emit / on**：场域 pub/sub，脚本层裸函数（emit）与激活期装配（on，对应 interface_schema 的静态契约）。事件投递的 partition 来自事件数据而非发射者身份，不依赖实例；emit 是进程内 fire-and-forget，没有需要管控的生命周期；on 放 ctx 会暗示运行时动态订阅，与静态契约矛盾。
-- **interface_schema() / set()**：定义期契约与部署面，执行中的摊位看不到。
-- **on_sleep / on_wake**：生命周期钩子是 Host → 摊位方向，ctx 是摊位 → Host 方向的使用接口，两者方向相反。
-- **入口函数 return**：语言原生行为，Host 拦截填入 reply_to，不需要 `ctx.return()`。
-- **@cron / on_debounce**：定时是声明式触发模式（投递事件唤醒摊位），不是可调用的定时 API（无 `ctx.sleep()`/`ctx.every()`）。
-- **日志、纯计算、语言标准库**：凡需 Host 管控的外部交互都经 `ctx.invoke()` 注册目标编址，其余用宿主语言原生设施。
+- **`interface_schema()` / `set()`**：定义期契约与部署面，执行中的摊位只读 `ctx.schema` 的持久化副本。
+- **入口函数 return**：语言原生行为，Host 拦截后填进 reply，不需要 `ctx.return()`。
+- **`@cron` / `on_debounce`**：声明式触发模式，注册时翻译成持久单次唤醒；没有 `ctx.sleep()`/`ctx.every()`。
+- **日志、纯计算、语言标准库**：用宿主语言原生设施；需要 Host 管控的外部交互经 `ctx.invoke()`。
 
-新能力按此判据归位：实例绑定 + Host 管控 → 进 ctx；静态契约 / Host 驱动 / 场域层 → 排除。决策记录见 Aura 仓库 ADR-0011。
+判据的出处是 ADR-0043，它整体取代 ADR-0011 的安置决定（0011 的正文只作历史）。
 
 ### 5.1 核心设计
 
@@ -148,12 +156,12 @@ def interface_schema():
 ```python
 # Booth 入口函数 — 多事件映射到多参数；状态住在本类型声明的 carts collection
 def handle(ctx, add_to_cart=None, remove_from_cart=None):
-    cart = ctx.store.emit(get_document("carts", ctx.self_id.key)) or {"items": []}
+    cart = ctx.store.emit(get_document("carts", ctx.self.key)) or {"items": []}
     if add_to_cart:
         cart["items"].append(add_to_cart["item"])
     if remove_from_cart:
         cart["items"] = [i for i in cart["items"] if i["id"] != remove_from_cart["item_id"]]
-    ctx.store.emit(put_document("carts", ctx.self_id.key, cart))
+    ctx.store.emit(put_document("carts", ctx.self.key, cart))
     emit("cart_updated", {"user_id": ..., "items": cart["items"]})
     return {"cart_count": len(cart["items"]),
             "total": sum(i["price"] for i in cart["items"])}
@@ -397,12 +405,12 @@ from aura import emit
 
 # Booth 入口函数 — 多事件映射到多参数；状态住在本类型声明的 carts collection
 def handle(ctx, add_to_cart=None, remove_from_cart=None):
-    cart = ctx.store.emit(get_document("carts", ctx.self_id.key)) or {"items": []}
+    cart = ctx.store.emit(get_document("carts", ctx.self.key)) or {"items": []}
     if add_to_cart:
         cart["items"].append(add_to_cart["item"])
     if remove_from_cart:
         cart["items"] = [i for i in cart["items"] if i["id"] != remove_from_cart["item_id"]]
-    ctx.store.emit(put_document("carts", ctx.self_id.key, cart))
+    ctx.store.emit(put_document("carts", ctx.self.key, cart))
     # 已落盘（WAL + memtable）
     emit("cart_updated", {"user_id": ..., "items": cart["items"]})
 ```
@@ -917,9 +925,9 @@ async def handle(ctx, add_to_cart=None):
         # 调用场域内 Booth（同步等待返回值）
         charge = await ctx.invoke("charge_processor", {"user_id": add_to_cart["user_id"], "amount": 100})
 
-        cart = ctx.store.emit(get_document("carts", ctx.self_id.key)) or {"items": []}
+        cart = ctx.store.emit(get_document("carts", ctx.self.key)) or {"items": []}
         cart["items"].append(add_to_cart["item"])
-        ctx.store.emit(put_document("carts", ctx.self_id.key, cart))
+        ctx.store.emit(put_document("carts", ctx.self.key, cart))
         # 已落盘（WAL + memtable）
         emit("cart_updated", {"user_id": add_to_cart["user_id"], "items": cart["items"]})
 ```

@@ -23,8 +23,7 @@ checklist 条目里。
   （wasm，ADR-0026 §4），或讲帧协议的原生子进程（bgi，ADR-0035）；远程
   effector 出站连接（ADR-0031）。存在哪些 carrier 是名册问题（PLAN 跟踪），
   不属于本边界。
-- `Body::Rust` 保留为 enum variant、无公开构造器（framework-internal 备用；
-  engine 测试以 struct literal 直构，属脚手架）。
+- `Body::Rust` 保留为 enum variant，而让它可用的那个便利构造器（`BoothType::simple`）已删除。Rust 表达不了「公开 variant 但无公开构造器」——任何人都能写 `Body::Rust(..)`——所以边界由 variant 本身承担：它装的是一个装箱闭包，没有任何 wire 形态能序列化它，`BoothType::from_type` 也重建不出来；持久化路径只认 `steel`、`python` 与 `Remote`。engine 测试仍是它唯一的产出者，作为脚手架。（原措辞说「无公开构造器」，语言层面不成立；2026-12-01 更正。）
 - Booth 定义经上传生命周期住在数据面（Phase 4.5b：`set` 持久化定义 +
   内省元数据）——绝不进编译面。
 

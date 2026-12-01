@@ -34,6 +34,9 @@ use tokio::sync::mpsc;
 /// Phase 2 work.
 #[derive(Clone)]
 pub enum Body {
+    /// In-process closure. NOT a user surface (ADR-0044): the convenience
+    /// constructor is gone, no wire form can carry it, and persistence stores only
+    /// the script and remote forms. Engine tests are its only producer.
     Rust(Arc<Handler>),
     Script {
         language: String,

@@ -25,8 +25,14 @@ boundary so it stops living only inside a PLAN checklist.
   process speaking the framed protocol (bgi, ADR-0035); remote effectors
   connect outbound (ADR-0031). Which carriers exist is a roster question
   (tracked in PLAN), not part of this boundary.
-- `Body::Rust` remains an enum variant with no public constructor
-  (framework-internal future use; engine tests construct it as scaffolding).
+- `Body::Rust` remains an enum variant, and the convenience constructor that
+  made it usable (`BoothType::simple`) is gone. Rust cannot express "a public
+  variant with no public constructor" — anyone can write `Body::Rust(..)` — so the
+  boundary is carried by what the variant IS: a boxed closure that no wire form can
+  serialize and no `BoothType::from_type` can rebuild, plus a persistence path that
+  stores only `steel`, `python` and `Remote`. Engine tests remain its only producer,
+  as scaffolding. (The earlier wording claimed "no public constructor", which the
+  language does not allow; corrected 2026-12-01.)
 - Booth definitions live on the data plane via the upload lifecycle (Phase
   4.5b: `set` persists the definition + introspected metadata) — never the
   compile plane.

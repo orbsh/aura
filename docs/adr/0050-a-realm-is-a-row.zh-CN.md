@@ -36,7 +36,7 @@ enum RealmId {
 
 4. **只有一种 realm，第一个也不例外。** 默认 realm 变成一个普通的持久 realm，名字为 `main`，它的 key 与其它 realm 一样带前缀。`Engine::new` 那条无前缀的句柄被撤除：没有任何代码路径可以写出不属于任何 realm 的 key。
 
-5. **创建默认只在内存，除非明确要求持久化。** `create` 缺省是 `Ephemeral`；想要持久的调用方自己说。默认选那个不留痕的，是运行时调用的正确偏向。prism 在启动时只创建一个持久 realm（`main`），按名字打开。
+5. **打开即创建；内存型另有一道门。** `RealmSet::open(name)` 返回命名的 realm，名字 miss 时先分配下一个 id、**写下行**再返回句柄——一个名字从第一次 open 起就存在，`main` 在 boot 时创建。纯内存型走另一道门（`create_ephemeral`），从不写。所以 miss 不是错误，这就是代价：拼错的名字会留下一个持久 realm 并推进水位。原文要的偏向（「默认什么都不留下」）不是落地形状；落地默认是持久。*（2026-12-01 按落地形状更正：原文要求一个缺省 `Ephemeral` 的 `create`，而并不存在这个调用。）*
 
 6. **临时 realm 完全隔离，而它的类型表是同一套规则换个引擎。** 两种 realm 的注册写的是同样的行 —— `BoothName` 给 ns、`BoothDef` 给定义与 `interface_schema`、`EventRoute` 给订阅 —— 差别只在存储：持久的进 fjall，临时的进它自己的内存。于是类型的 ns 在两边都是 `BOOTH_NS_BASE + id`，一次分配、永不回收，只有一份字典而不是两份。在那里注册的类型只对它自己可见，而那些行随 realm 一起消失，因为整个存储随它消失。
 

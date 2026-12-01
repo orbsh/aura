@@ -123,7 +123,7 @@ pub fn all(table: &TimerTable) -> okm_core::Result<Vec<(TimerEntryKey, Option<Ti
 /// The one read both verbs share: a `by_due` window, answered as `(key, row)`.
 ///
 /// The KEY and the ROW are the only parts asked for, and that is load-bearing:
-/// an entry key is `[header][slot][due 8B][id 16B]`, so a key in the same window
+/// an entry key is `[header][slot][due 8B][id 8B]`, so a key in the same window
 /// that is not one of this index's entries has no field segment at all — and
 /// decoding it as `by_due`'s `u64` slices 8 bytes out of nothing and panics
 /// inside the decoder, before any caller can filter anything. Not asking for the

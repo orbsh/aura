@@ -411,7 +411,7 @@ registry); **booth type nss** allocate at runtime from 100; the empty numbers ar
 The framework low block (ADR-0040, landed). **Full key/value layouts — field order,
 widths, sentinels and the index/reduce shapes — live in §2's landing lines per step;
 this table is the index, and the authoritative definition lives in the code
-(`#[ok_ns]`/`#[ok_layout]`)**:
+(`#[ok_ns]` with `#[ok_index]`/`#[ok_reduce]`/`#[ok_partition]`)**:
 
 | ns | table | key | purpose | code |
 |---|---|---|---|---|

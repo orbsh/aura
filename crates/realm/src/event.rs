@@ -32,8 +32,11 @@ pub struct Route {
     /// The entry this route calls, when the declaration binds one (`on_as`). `None` = the event
     /// name is the entry.
     pub entry: Option<String>,
-    /// This event is served only to a sender with a bound user (the declaration's `auth`; the
-    /// venue's gate reads THIS, so the check costs one route lookup and no schema parse).
+    /// This event is served only to a sender with a bound user (the declaration's `auth`).
+    /// The venue RECORDS it here; the check is made at the ENTRY that carries the sender's
+    /// identity (prism reads `Route.auth` before it publishes, one route lookup and no schema
+    /// parse). A booth-to-booth emit does not pass that entry, so it is not gated — the flag
+    /// is a declaration about the edge, not an enforcement point inside the realm.
     pub auth: bool,
 }
 

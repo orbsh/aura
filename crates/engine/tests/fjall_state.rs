@@ -67,7 +67,26 @@ mod fjall_tests {
         }
     }
 
-    #[cfg(feature = "fjall")]
+    
+/// In-process "restart": dropping the previous `Engine` releases the fjall
+/// directory ASYNCHRONOUSLY — its timer driver, evictor and consumer tasks finish
+/// on their own schedule — so a second `Engine::start` on the same path can meet
+/// `FjallError: Locked` for a short window. A real process restart has no such
+/// race; a test that stays in one process has to wait for it.
+async fn boot_after_drop(cfg: &aura_config::EngineConfig) -> aura_engine::Engine {
+    for _ in 0..60 {
+        match aura_engine::Engine::start(cfg).await {
+            Ok(engine) => return engine,
+            Err(e) if e.to_string().contains("Locked") => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("boot: {e}"),
+        }
+    }
+    panic!("boot: the store was never released");
+}
+
+#[cfg(feature = "fjall")]
     #[tokio::test]
     async fn state_survives_engine_restart() {
         let dir = tempfile::tempdir().unwrap();
@@ -92,7 +111,7 @@ mod fjall_tests {
 
         // Engine #2: fresh engine over the same data dir; state restored
         // lazily from the store on first touch → count continues at 3.
-        let engine = Engine::start(&fjall_config(dir.path())).await.unwrap();
+        let engine = boot_after_drop(&fjall_config(dir.path())).await;
         engine.register(counter()).await.unwrap();
         let out = engine
             .invoke(

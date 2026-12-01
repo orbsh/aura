@@ -614,6 +614,23 @@ def execute(args):
 // restart, execution never re-introspects.
 
 #[cfg(all(feature = "fjall", feature = "steel"))]
+/// In-process "restart": dropping the previous `Engine` releases the fjall
+/// directory ASYNCHRONOUSLY (its driver/evictor/consumer tasks finish on their own
+/// schedule), so the next open retries instead of assuming the lock is gone the
+/// instant the value is dropped. A real process restart has no such race.
+async fn boot_after_drop(cfg: &aura_config::EngineConfig) -> aura_engine::Engine {
+    for _ in 0..60 {
+        match aura_engine::Engine::start(cfg).await {
+            Ok(engine) => return engine,
+            Err(e) if e.to_string().contains("Locked") => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("boot: {e}"),
+        }
+    }
+    panic!("boot: the store was never released");
+}
+
 #[tokio::test]
 async fn script_booth_definition_survives_restart() {
     // ADR-0025 Plan A: definitions live in the DATA plane's okm instance
@@ -650,7 +667,7 @@ async fn script_booth_definition_survives_restart() {
 
     // Node 2: fresh engine on the same meta dir — the type reloads with
     // its introspected TTL, and is immediately invocable.
-    let engine = Engine::start(&cfg).await.expect("boot");
+    let engine = boot_after_drop(&cfg).await;
     {
         let realm = engine.realm.try_lock().unwrap();
         let booth = realm.booth_type("persisted").expect("type reloaded");

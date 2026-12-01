@@ -226,7 +226,7 @@ def handle(ctx, add_to_cart=None, remove_from_cart=None):
     return {"cart_count": len(cart), "total": sum(i["price"] for i in cart)}
 ```
 
-Realm 内部通过 reply_to 机制实现同步：emit 事件 + `__reply_to` → 等待入口函数 return → 返回给调用者。入口函数只需正常 `return`，不需要关心 reply_to 细节。
+Realm 内部通过**带 reply 通道的作业**实现同步：作业入目标实例的队列，消费者执行，回复走 oneshot——不是「emit 事件 + `__reply_to` 字段」（那会把回报地址塞进业务载荷，并让每次调用多一次路由解析）。入口函数只需正常 `return`。
 
 入口函数同时可以 `emit` 通知其他摊位——`return` 给调用者，`emit` 给系统，各走各的路。
 
@@ -861,7 +861,9 @@ Booth "一直存在"（逻辑上），按需激活/驱逐（物理上）。开�
 
 跨聚合的交互通过场域事件完成，聚合内部直接操作本类型 collections（ADR-0026 §3，经 ctx.store.emit）。
 
-### 5.12 跨 Partition 查询摊位实例的状态是隔离的——CartBooth #A 看不到 CartBooth #B 的数据。企业场景需要跨 partition 聚合查询（如统计部门所有用户的购物车）时，不能直接 JOIN。
+### 5.12 跨 Partition 查询
+
+摊位实例的状态是隔离的——CartBooth #A 看不到 CartBooth #B 的数据。企业场景需要跨 partition 聚合查询（如统计部门所有用户的购物车）时，不能直接 JOIN。
 
 | 方案 | 原理 | 延迟 | 适用场景 |
 |------|------|------|---------|
@@ -875,275 +877,49 @@ Booth "一直存在"（逻辑上），按需激活/驱逐（物理上）。开�
 
 **Scatter-gather**：emit 一个查询事件，所有相关摊位实例各自响应 partial 结果，由汇总摊位收集。问题：不知道有多少实例、不知道何时收齐、延迟取决于最慢的实例。仅在实例数已知且少的场景使用。
 
-### 5.13 ctx.invoke() 统一调用原语摊位不直接通过 PyO3 调用外部系统（`httpx.get()` 等）——这绕过了 Host 的管控，不可审计、不可限流、不可观测。所有同步调用（HTTP、摊位间）通过 `ctx.invoke()` 统一入口。
+### 5.13 ctx.invoke()：唯一受控调用面
+
+摊位不直接通过 PyO3 调用外部系统（`httpx.get()` 等）——这绕过了 Host 的管控，不可审计、不可限流、不可观测。所有同步调用（HTTP、摊位间）通过 `ctx.invoke()` 统一入口。
 
 **两种通信，分离**：
 
 - **`emit`/`on`**：场域事件，摊位间的异步通信（fire-and-forget、pub/sub、instance-keyed）。不承担请求-响应语义。
 - **`ctx.invoke()`**：同步调用，阻塞等待返回值。目标可以是外部 HTTP 服务，也可以是场域内的摊位。
 
-**统一调用注册表（invoke.toml）**：
-
-所有可调用目标通过声明式配置注册，统一目录：
-
-```toml
-# invoke.toml
-
-# 外部 HTTP 服务
-[[call]]
-name = "user_info"
-target = "https://api.example.com/users/{user_id}"
-method = "GET"
-timeout = 5000
-
-[[call]]
-name = "send_email"
-target = "https://api.mailgun.net/v3/send"
-method = "POST"
-timeout = 10000
-
-# 场域内 Booth（interface_schema 中声明了 returns 的事件）
-[[call]]
-name = "charge_processor"
-target = "booth:charge_processor"
-instance_key = "user_id"  # data 中哪个字段是 instance key
-
-[[call]]
-name = "db_query"
-target = "booth:db_bridge"
-instance_key = "query_id"
-```
-
-注册表是声明式配置，Fluxora 读取后负责实际路由——HTTP 目标走 Fluxora HTTP 请求，Booth 目标走 Realm 路由。
-
-**Booth 侧**：
+**没有 invoke.toml，也没有 HTTP 目标。** 调用目标是一个**注册过的摊位**，在调用点直接寻址：
 
 ```python
-# Booth 入口函数
-async def handle(ctx, add_to_cart=None):
-    if add_to_cart:
-        # 调用外部 HTTP 服务
-        user = await ctx.invoke("user_info", {"user_id": add_to_cart["user_id"]})
-
-        # 调用场域内 Booth（同步等待返回值）
-        charge = await ctx.invoke("charge_processor", {"user_id": add_to_cart["user_id"], "amount": 100})
-
-        cart = ctx.store.emit(get_document("carts", ctx.self.key)) or {"items": []}
-        cart["items"].append(add_to_cart["item"])
-        ctx.store.emit(put_document("carts", ctx.self.key, cart))
-        # 已落盘（WAL + memtable）
-        emit("cart_updated", {"user_id": add_to_cart["user_id"], "items": cart["items"]})
+# 处理函数只收 payload，ctx 是裸名（ADR-0043 §4）
+def add_to_cart(args):
+    charge = ctx.invoke({"type": "charge_processor", "key": args["user_id"],
+                         "handler": "charge", "args": {"amount": 100}})
+    cart = ctx.store({"collection": "carts", "op": "get_document", "key": args["user_id"]}) or {"items": []}
+    cart["items"].append(args["item"])
+    ctx.store({"collection": "carts", "op": "put_document", "key": args["user_id"], "doc": cart})
+    ctx.emit({"event": "cart_updated", "data": {"user_id": args["user_id"]}})
+    return charge
 ```
 
-`ctx.invoke()` 是同步语义——`await` 期间当前摊位实例阻塞（串行语义符合预期），其他实例不受影响。HTTP 和摊位调用在调用者视角完全一致：`ctx.invoke(name, data)` 拿到结果。
+外部 HTTP 归网关（prism / fluxora）：它把外部请求转成事件或调用，摊位看到的只有场域内的目标。于是「谁能出网」是部署面的决定，不是脚本的能力。
 
-**Realm 摊位调用的内部机制**：
+**内部路径（`Realm::call`）**：
 
-`ctx.invoke("charge_processor", data)` 对摊位目标的执行路径：
+1. 目标 = `InstanceId { booth_type, key }`；key 是字符串，`""` 就是单例（ADR-0042 的 `InstanceKey::parse`）。
+2. 热实例：作业入该实例的队列（`Job { kind: Start, handler, args, reply }`），per-instance 消费者取走并执行；调用方在一个 oneshot 上等。
+3. 同实例串行由队列保证；`Pool` / `Unbounded` 的摊位（ADR-0046）允许并行，按声明放行。
+4. 超时：本地摊位是墙钟；远程摊位是**静默**预算（`Frame::Progress` 推进水位，ADR-0047）——差别在谁能观测到「还在动」。
+5. 失败与中断都作为错误值回来；`stop::Interrupted` 是终局，不可重试。
 
-1. 查 `invoke.toml` → `target = "booth:charge_processor"`，`instance_key = "user_id"`
-2. 从 `data` 中提取 `instance_key` 字段值 → 路由到 `charge_processor` 实例
-3. Realm emit 事件 + `__reply_to` 到目标实例
-4. 等待入口函数的 `return` 值（reply_to 机制）
-5. 返回给调用者
+**没有的事件回路**：调用不是「emit 一个事件 + `__reply_to` 字段」。那会让每次调用多一次路由解析，并把回报地址塞进业务载荷；实现是一条带 reply 通道的作业，回复走 channels，不进 MQ 面。
 
-入口函数只需正常 `return`，不需要关心 `__reply_to` 细节。入口函数同时可以 `emit` 通知其他摊位——`return` 给调用者，`emit` 给系统，各走各的路。
+### 5.14 ctx.invoke 的 Rust 实现
 
-**Webhook Ingress**：外部 HTTP 请求进来时，Fluxora 查注册表或路由配置，转成 `emit()` 投递到场域。Ingress 方向走 emit/on，因为这是业务事件入口，不是 RPC。
+- `Realm::call(self_arc, caller, target, handler, args) -> CallSlot`：热目标回 `CallSlot::Hot { rx, deadline }`；远程目标回 `CallSlot::Cold`，由 `resolve_call` 取回。
+- `pending_calls: HashMap<CallId, PendingEntry>`（`call-{n}`）是在途表：远程调用与冷调用的回复都落在这里。
+- 每个实例一个队列 + 一个消费者任务；注册表是 `types: HashMap<String, BoothType>`，实例是 `instances: HashMap<(type, key), Instance>`。
+- 实例没有 `WaitingForResponse` 之类的中间态：阻塞发生在**调用方的任务**上，不在被调实例里。串行由队列承担，并发是摊位的声明。
 
-### 5.14 ctx.invoke 的 Rust 宿主实现
-
-`ctx.invoke()` 的核心是 oneshot channel + pending call 表 + 摊位实例状态机。call 根据 `invoke.toml` 中的 target 前缀分派：HTTP 目标交给 Fluxora，摊位目标走 Realm 路由。
-
-**实例状态机**：
-
-```
-┌─────────┐     event 到达      ┌─────────┐
-│  Idle   │──────────────────►│  Busy   │
-└─────────┘                    └────┬─────┘
-     ▲                              │
-     │ 入口函数完成                │ ctx.invoke()
-     │                              ▼
-     │                        ┌──────────────────┐
-     │                        │ WaitingForResponse │
-     │                        │ (不消费 queue)      │
-     │                        └────┬─────┬───────┘
-     │              响应到达        │     │ 超时
-     │◄─────────────────────────────┘     │
-     │◄───────────────────────────────────┘
-```
-
-`WaitingForResponse` 状态下不消费 queue 中的新事件——保证同一实例的串行语义。其他实例（不同 instance key）不受影响。
-
-**Host 核心结构**：
-
-```rust
-pub struct RealmHost {
-    // call_id → 响应投递通道
-    pending_calls: Arc<Mutex<HashMap<Uuid, PendingCall>>>,
-    // 统一调用注册表（invoke.toml）
-    call_registry: HashMap<String, CallTarget>,
-    router: EventRouter,
-    instances: Arc<Mutex<HashMap<String, BoothInstance>>>,
-}
-
-struct PendingCall {
-    booth_id: String,
-    responder: Responder,
-    deadline: Instant,
-}
-
-enum Responder {
-    Async { tx: oneshot::Sender<Value> },   // Python async / Rust booth
-    Callback { cb: CallbackHandle },         // Steel Lisp
-}
-
-enum CallTarget {
-    Http { endpoint: String, method: String, timeout: u64, schema: Option<Schema> },
-    Booth { booth_type: String, instance_key: String, timeout: u64 },
-}
-
-struct BoothInstance {
-    instance_key: String,
-    state: Value,                            // CBOR 状态树
-    queue: mpsc::Receiver<Event>,
-    status: InstanceStatus,
-}
-
-enum InstanceStatus {
-    Idle,
-    Busy,
-    WaitingForResponse,
-}
-```
-
-**ctx.invoke 发起侧**：
-
-```rust
-impl Context {
-    pub async fn call(
-        &mut self,
-        service: &str,
-        data: Value,
-    ) -> Result<Value, CallError> {
-        let call_id = Uuid::new_v4();
-        let (tx, rx) = oneshot::channel();
-
-        // 查统一调用注册表
-        let target = self.host.call_registry.get(service)
-            .ok_or(CallError::UnknownService)?;
-
-        let timeout_ms = match target {
-            CallTarget::Http { timeout, .. } => *timeout,
-            CallTarget::Booth { timeout, .. } => *timeout,
-        };
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-
-        // 注册 pending call
-        self.host.pending_calls.lock().insert(
-            call_id,
-            PendingCall {
-                booth_id: self.booth_id.clone(),
-                responder: Responder::Async { tx },
-                deadline,
-            },
-        );
-
-        // 标记实例状态
-        self.instance.status = InstanceStatus::WaitingForResponse;
-
-        match target {
-            CallTarget::Http { endpoint, method, .. } => {
-                // HTTP 目标 → 交给 Fluxora 执行
-                self.host.call_dispatcher.send(CallRequest::Http {
-                    call_id,
-                    endpoint: endpoint.clone(),
-                    method: method.clone(),
-                    data,
-                    deadline,
-                });
-            }
-            CallTarget::Booth { booth_type, instance_key, .. } => {
-                // Booth 目标 → Realm 路由 + reply_to
-                let pk_value = data.get(instance_key)
-                    .ok_or(CallError::MissingPartitionKey)?;
-                self.host.router.emit_to_booth(
-                    booth_type,
-                    pk_value.as_str().unwrap_or_default(),
-                    data,
-                    Some(call_id),  // reply_to channel
-                );
-            }
-        }
-
-        // 挂起，等 tx.send() 或超时
-        match tokio::time::timeout(
-            Duration::from_millis(timeout_ms), rx,
-        ).await {
-            Ok(Ok(response)) => {
-                self.instance.status = InstanceStatus::Busy;
-                Ok(response)
-            }
-            Ok(Err(_)) => {  // tx 被 drop
-                self.instance.status = InstanceStatus::Busy;
-                Err(CallError::Cancelled)
-            }
-            Err(_) => {  // 超时
-                self.host.pending_calls.lock().remove(&call_id);
-                self.instance.status = InstanceStatus::Busy;
-                Err(CallError::Timeout)
-            }
-        }
-    }
-}
-```
-
-**响应投递**：
-
-```rust
-impl RealmHost {
-    // HTTP 响应到达 或 Booth 入口函数 return 值到达
-    async fn resolve_call(&self, call_id: Uuid, response: Value) {
-        let mut pending = self.pending_calls.lock();
-        if let Some(req) = pending.remove(&call_id) {
-            match req.responder {
-                Responder::Async { tx } => {
-                    let _ = tx.send(response);  // 唤醒 await 的 Booth
-                }
-                Responder::Callback { cb } => {
-                    // Steel Lisp：向 Booth 的 queue 投递 ResumeEvent
-                    if let Some(inst) = self.instances.get(&cb.booth_id) {
-                        inst.queue.send(Event::Resume {
-                            callback: cb,
-                            data: response,
-                        });
-                    }
-                }
-            }
-        }
-    }
-}
-```
-
-HTTP 响应和 Booth return 值走同一个 `resolve_call` 通道——call 的响应不混入事件流。
-
-**Python 桥接**：Python 的 `await ctx.invoke()` 通过 PyO3 桥接为 Rust future。`await` 时 Python coroutine 挂起并释放 GIL，Tokio runtime 调度其他 task。oneshot 解锁 → Rust future 完成 → Python coroutine 恢复。
-
-**Steel Lisp 桥接**：Steel 没有 async/await，用 callback。`ctx-invoke` 调用后立即返回，入口函数暂停，摊位进入 `WaitingForResponse`。响应到达时 Host 不直接调用 Steel VM（跨线程不安全），而是向摊位的 queue 投递 `ResumeEvent`，事件循环收到后恢复执行 callback：
-
-```scheme
-(ctx-invoke ctx "user_info" (hash 'user_id "123")
-  (lambda (response)        ; 响应到达时调用
-    (ctx-update! ctx "items" ...)
-    ;; 已落盘（WAL + memtable）
-    (emit "cart_updated" ...))
-  (lambda ()                ; 超时时调用
-    (emit "error" ...)))
-```
-
-**Wasm**：Wasm 通过 host 函数调用 `ctx.invoke()`——Host 在 Wasm 挂起时执行 async 操作（emit + 等待 reply_to），结果返回后恢复 Wasm 执行。对 Wasm 来说 `ctx.invoke()` 是一个普通的同步 host 函数调用，内部异步由 Host 封装。Wasmtime 的 host 函数调用天然支持阻塞，不需要"中间摊位桥接"。
-
-**超时扫描**：Host 后台 task 每 100ms 扫描 `pending_calls`，清理过期条目，向对应摊位投递超时 `ResumeEvent`（Callback）或 send 超时值（Async）。
+（本节此前的 `RealmHost` / `CallTarget::Http` / `InstanceStatus` 草图从未实现，已删除。）
 
 ### 5.15 MQ 分解架构
 

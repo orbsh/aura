@@ -134,7 +134,7 @@ async fn a_booth_registered_in_a_temporary_realm_answers() {
     // into the temporary realm's own engine. The parent store never sees them,
     // which is the only difference that survives: the engine, not the rule.
     assert!(
-        !eph.store().root().scan_suffix(&[0, 30u8]).unwrap().is_empty(),
+        !eph.store().root().scan_suffix(&[0x80, 30u8]).unwrap().is_empty(),
         "the realm's own store is missing the type dictionary row it just assigned"
     );
     // A definition row (ns 31) is the ENGINE's write (`register_into`), not this
@@ -142,7 +142,7 @@ async fn a_booth_registered_in_a_temporary_realm_answers() {
     // that nothing of either kind reaches the parent store.
     for ns in [30u8, 31u8] {
         assert!(
-            parent.root().scan_suffix(&[0, ns]).unwrap().is_empty(),
+            parent.root().scan_suffix(&[0x80, ns]).unwrap().is_empty(),
             "a temporary realm's rows reached the parent store (ns {ns})"
         );
     }

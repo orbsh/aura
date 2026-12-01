@@ -56,7 +56,10 @@ async fn a_key_in_main_is_prefixed_with_realm_id_one() {
         .collect::<okm_core::Result<Vec<_>>>()
         .unwrap();
     assert!(!everything.is_empty());
-    let ns = REALMS_NS.to_be_bytes();
+    // okm encodes a namespace as the two-byte header `[0x80|ns_hi][ns_lo]` (okm
+    // ADR-0075 §2), so the root band's `realms` table at ns 256 starts `81 00` —
+    // not the bare be-bytes of the number.
+    let ns = [0x80 | (REALMS_NS >> 8) as u8, REALMS_NS as u8];
     for key in &everything {
         let in_realm = key.len() >= 4 && key[..3] == [0, 0, 0];
         let at_root = key.starts_with(&ns);

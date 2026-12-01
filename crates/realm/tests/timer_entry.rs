@@ -208,11 +208,14 @@ async fn a_realms_row_and_a_neighbour_table_stay_out_of_the_by_due_scan() {
         .expect("the by_due entry carries its 8-byte field segment");
     assert!(index_entry.starts_with(&1u32.to_be_bytes()));
 
+    // okm writes a namespace as the header `[0x80|ns_hi][ns_lo]` (okm ADR-0075
+    // §2), so the root band is scanned through that encoding, not the bare number.
+    let ns_hdr = |ns: u16| [0x80 | (ns >> 8) as u8, ns as u8];
     let realm_band: Vec<Vec<u8>> = root
         .root()
         .scan_range(
-            &aura_realm::realm_set::REALMS_NS.to_be_bytes(),
-            Some(&(aura_realm::realm_set::REALMS_NS + 1).to_be_bytes()),
+            &ns_hdr(aura_realm::realm_set::REALMS_NS),
+            Some(&ns_hdr(aura_realm::realm_set::REALMS_NS + 1)),
         )
         .map(|item| item.map(|(key, _)| key))
         .collect::<okm_core::Result<_>>()

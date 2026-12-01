@@ -802,7 +802,7 @@ impl Realm {
                 // calls; a pool holds up to N and lets the extra call wait;
                 // `Unbounded` holds ONE and never waits, because the carrier
                 // pairs each reply with the request that asked for it.
-                match concurrency {
+                let task = match concurrency {
                     aura_booth::Concurrency::Unbounded => {
                         let call_host = host.clone();
                         let control = control.clone();
@@ -841,9 +841,19 @@ impl Realm {
                         )
                     })
                     }
+                };
+                // ADR-0047 stage two: the call is RACED against the stop door even
+                // when the carrier cannot be told about one (an embedded VM
+                // mid-call has nowhere to receive it, so `arm_interrupt` is a
+                // no-op there). The realm then abandons the RESULT — the work may
+                // run on, and its answer is discarded — and the caller gets the
+                // terminal `Interrupted` value instead of an answer that arrived
+                // after they cancelled. Without this race the door reported success
+                // while a python/steel turn ran to completion.
+                tokio::select! {
+                    r = task => r.unwrap_or_else(|e| Err(anyhow::anyhow!("script task join: {e}"))),
+                    () = interrupt.notified() => Err(anyhow::Error::new(crate::stop::Interrupted)),
                 }
-                .await
-                .unwrap_or_else(|e| Err(anyhow::anyhow!("script task join: {e}")))
             }
         };
         // Stream bookkeeping on the reply path — carrier-independent
@@ -1157,6 +1167,7 @@ impl Realm {
                     target: target.clone(),
                     handler: handler.to_string(),
                     args: args.clone(),
+                    caller: None,
                 },
             );
             let inst = realm.instance(self_arc.clone(), &target).await?;

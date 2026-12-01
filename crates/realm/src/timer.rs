@@ -223,19 +223,27 @@ impl TimerDriver {
     /// per realm — task count is bounded by the realm count.
     pub fn spawn(realm: crate::SharedRealm, store: MqStore) -> anyhow::Result<TimerHandle> {
         let (tx, commands) = mpsc::unbounded_channel();
+        let timers = timer_entry::table(store)?;
+        // The allocator starts ABOVE every id the table already names (ADR-0016
+        // §1: the table is the schedule). A counter starting at 0 hands the first
+        // registration after a restart an id a durable row owns; `durable.insert`
+        // then maps the new timer onto that row, which then fires forever while
+        // the new one is purged by the wrong fire. Read here, before the driver
+        // task starts, so no registration can race the seed.
+        let highest = timer_entry::all(&timers)
+            .map(|rows| rows.iter().map(|(key, _)| key.id).max().unwrap_or(0))
+            .unwrap_or(0);
+        let seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(highest));
         let driver = Self {
             queue: DelayQueue::new(),
             index: HashMap::new(),
             durable: HashMap::new(),
-            timers: timer_entry::table(store)?,
+            timers,
             commands,
             realm: std::sync::Arc::downgrade(&realm),
         };
         tokio::spawn(driver.run());
-        Ok(TimerHandle {
-            tx,
-            seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        })
+        Ok(TimerHandle { tx, seq })
     }
 
     async fn run(mut self) {
@@ -413,11 +421,22 @@ impl TimerDriver {
     }
 
     /// Cancel the instance's timers: reclaim-only, or every kind.
+    ///
+    /// ADR-0016 §1: a DURABLE delivery is the schedule, not residency
+    /// bookkeeping. Eviction must not take it — the wake exists precisely for
+    /// windows longer than the instance's residency, and it re-activates the
+    /// instance when it fires. Reclaim entries (idle TTL, watchdog) and
+    /// non-durable deliveries still die with the instance.
     fn cancel_kind(&mut self, target: &InstanceId, all: bool) {
+        let durable = &self.durable;
         let ids: Vec<TimerId> = self
             .index
             .iter()
-            .filter(|(_, (_, e))| e.targets(target) && (all || matches!(e, Entry::Reclaim { .. })))
+            .filter(|(id, (_, e))| {
+                e.targets(target)
+                    && (all || matches!(e, Entry::Reclaim { .. }))
+                    && !(all && matches!(e, Entry::Deliver { .. }) && durable.contains_key(id))
+            })
             .map(|(id, _)| *id)
             .collect();
         for id in ids {

@@ -212,9 +212,15 @@ fn a_job_leaves_the_parent_keyspace_byte_identical() {
         // (`0xFF, version`) when the row went through a collection, then the
         // namespace. A raw put (the probe row) has no header.
         let ns_of = |key: &[u8]| -> Option<u16> {
+            // okm's key header is `[0xFF][version]` (a coded entry) or nothing,
+            // then the table's ns prefix. The prefix's first byte carries the
+            // layout generation in its high bit (okm ADR-0075 §2), so it reads
+            // `[0x80 | ns_hi][ns_lo]`. A raw put (the probe row) starts with a
+            // plain byte and belongs to no namespace.
             let at = if key.get(4) == Some(&0xFF) { 6 } else { 4 };
-            key.get(at..at + 2)
-                .map(|b| u16::from_be_bytes([b[0], b[1]]))
+            let b0 = *key.get(at)?;
+            let b1 = *key.get(at + 1)?;
+            (b0 & 0x80 != 0).then(|| ((b0 & 0x7F) as u16) << 8 | b1 as u16)
         };
         let state = |rows: Vec<(Vec<u8>, Vec<u8>)>| -> Vec<(Vec<u8>, Vec<u8>)> {
             rows.into_iter()
@@ -340,6 +346,7 @@ fn wire_decl(name: &str) -> aura_booth::persist::PersistedBooth {
         source: "pass".to_string(),
         encoding: Default::default(),
         idle_ttl_secs: None,
+        max_exec_secs: None,
         schema: Some(json!({ "storage": { "collections": {} } })),
         concurrency: Default::default(),
     }

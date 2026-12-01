@@ -525,6 +525,7 @@ fn wire_decl(name: &str, language: &str) -> aura_booth::persist::PersistedBooth 
         source: "(define (execute args) args)".to_string(),
         encoding: Default::default(),
         idle_ttl_secs: None,
+        max_exec_secs: None,
         schema: Some(storage_schema()),
         concurrency: Default::default(),
     }

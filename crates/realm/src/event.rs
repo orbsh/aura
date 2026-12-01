@@ -201,9 +201,10 @@ impl EventRouter {
 /// Dead-letter ring: unmatched events, bounded, observable. Not a queue —
 /// dead events are diagnostic output, not retryable work.
 ///
-/// ADR-0038 §4 (no silent drops): the ring collects THREE classes, and the
-/// reason is part of the record, because "nobody subscribed" and "the event
-/// was malformed" call for different reactions.
+/// ADR-0038 §4 (no silent drops): every matched route that reaches nobody is
+/// recorded with its reason, because "nobody subscribed", "the event was
+/// malformed", "the scan found no instance" and "the subscriber could not be
+/// called" call for different reactions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DeadReason {
     /// No route matched the event at all.
@@ -211,6 +212,10 @@ pub enum DeadReason {
     /// A route matched, but its declared key field was absent from the
     /// payload (or was not a string) — a malformed event, not a delivery.
     MissingKeyField,
+    /// A route matched and resolved, but its target set was EMPTY: a scan
+    /// whose index answered no instance (ADR-0038 §4(b)'s third class — the
+    /// fact reached nobody, which must be as observable as no route at all).
+    NoTarget,
     /// A route matched but persisting the fact failed (a storage fault).
     AppendFailed,
     /// A route matched, the fact persisted, and the body could not be CALLED: the declared entry
@@ -224,6 +229,7 @@ impl std::fmt::Display for DeadReason {
         let s = match self {
             DeadReason::NoRoute => "no-route",
             DeadReason::MissingKeyField => "missing-key-field",
+            DeadReason::NoTarget => "no-target",
             DeadReason::AppendFailed => "append-failed",
             DeadReason::DeliveryFailed => "delivery-failed",
         };

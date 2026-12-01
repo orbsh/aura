@@ -16,7 +16,10 @@
 //! thing: not a flag anyone reads later but a SLOT the running call is already
 //! waiting on. The dispatch arms one before it runs a body; `Realm::stop_interrupt`
 //! notifies it, and the caller gets the terminal error value instead of an
-//! answer. One per instance at a time (ADR-0047 §3: a stop names an activation).
+//! answer. There is one per RUNNING CALL, and the door names an instance: a
+//! booth that runs several calls at once (ADR-0046's pool/unbounded) has every
+//! one of them reached, not only the newest (a per-instance slot overwrote the
+//! older call's entry and made that call uninterruptible).
 
 use crate::InstanceId;
 use std::collections::{HashMap, HashSet};
@@ -45,7 +48,7 @@ pub struct InterruptSlot {
     /// one per call, never per carrier, so a booth running several calls at once cannot
     /// stop the wrong one. Raising the slot raises this too — they are one act.
     control: effector_runtime::carrier::CallControl,
-    slots: Arc<Mutex<HashMap<String, InterruptEntry>>>,
+    slots: Arc<Mutex<HashMap<String, Vec<InterruptEntry>>>>,
 }
 
 /// One live call's slot pair: the waiter the dispatch races its body against, and the
@@ -77,11 +80,11 @@ impl Drop for InterruptSlot {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Only if it is still OURS: a later call for the same instance may have
         // replaced the slot already, and removing that one would disarm it.
-        if map
-            .get(&self.key)
-            .is_some_and(|(slot, _)| Arc::ptr_eq(slot, &self.slot))
-        {
-            map.remove(&self.key);
+        if let Some(calls) = map.get_mut(&self.key) {
+            calls.retain(|(slot, _)| !Arc::ptr_eq(slot, &self.slot));
+            if calls.is_empty() {
+                map.remove(&self.key);
+            }
         }
     }
 }
@@ -93,7 +96,7 @@ pub struct Stops {
     inner: Arc<RwLock<HashSet<String>>>,
     /// The stage-two slots, by instance identity. Empty in every process that is
     /// not running a call — which is the normal state of a stop bit's world.
-    slots: Arc<Mutex<HashMap<String, InterruptEntry>>>,
+    slots: Arc<Mutex<HashMap<String, Vec<InterruptEntry>>>>,
 }
 
 /// The identity a flag is keyed by: booth type + rendered instance key. Rendered
@@ -147,7 +150,9 @@ impl Stops {
         self.slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key.clone(), (Arc::clone(&slot), control.clone()));
+            .entry(key.clone())
+            .or_default()
+            .push((Arc::clone(&slot), control.clone()));
         InterruptSlot {
             key,
             slot,
@@ -160,23 +165,28 @@ impl Stops {
     /// nothing to interrupt — which is not an error ("stop my turn" from a page whose
     /// turn already ended) and must not be reported as one.
     pub fn interrupt(&self, instance: &InstanceId) -> bool {
-        let slot = self
+        let calls = self
             .slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&identity(instance))
-            .map(|entry| (Arc::clone(&entry.0), entry.1.clone()));
-        match slot {
-            Some((slot, control)) => {
-                // `notify_one` stores a permit if the waiter has not registered yet,
-                // so an interrupt that arrives before the select registers is not lost.
-                slot.notify_one();
-                // The carrier half: without this the wait ends and the WORK keeps
-                // running, which is the difference `landed` exists to report.
-                control.interrupt();
+            .cloned();
+        match calls {
+            Some(calls) if !calls.is_empty() => {
+                for (slot, control) in calls {
+                    // `notify_one` stores a permit if the waiter has not registered
+                    // yet, so an interrupt that arrives before the select registers
+                    // is not lost.
+                    slot.notify_one();
+                    // The carrier half: without this the wait ends and the WORK
+                    // keeps running, which is the difference `landed` exists to
+                    // report. It is a no-op for an embedded VM mid-call — the
+                    // realm's own race is what abandons the result there.
+                    control.interrupt();
+                }
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 }

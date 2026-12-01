@@ -196,6 +196,10 @@ pub struct BoothDef {
     /// changed code is a new hash the new definition version points at.
     pub code_sha256: [u8; 32],
     pub idle_ttl_secs: u64,
+    /// Execution budget per job (ADR-0016 §3c) in seconds; 0 = no watchdog
+    /// (the same sentinel discipline as `idle_ttl_secs`: a zero budget is
+    /// meaningless, not "instant").
+    pub max_exec_secs: u64,
     /// Declared frame codec of the process carriers (ADR-0037 §2):
     /// 0 = json, 1 = cbor.
     pub encoding: u64,
@@ -278,6 +282,7 @@ impl BoothDef {
                 language: def.language.clone(),
                 code_sha256: code_hash(&def.source),
                 idle_ttl_secs: def.idle_ttl_secs.unwrap_or(0),
+                max_exec_secs: def.max_exec_secs.unwrap_or(0),
                 // The codec's u64 wire form (ADR-0037 §2): 0 = json, 1 = cbor.
                 encoding: match def.encoding {
                     aura_booth::Encoding::Json => 0,
@@ -306,6 +311,7 @@ impl BoothDef {
                     _ => aura_booth::Encoding::Json,
                 },
                 idle_ttl_secs: (self.idle_ttl_secs > 0).then_some(self.idle_ttl_secs),
+                max_exec_secs: (self.max_exec_secs > 0).then_some(self.max_exec_secs),
                 schema: schema.map(|v| crate::value::dyn_to_json(&v)),
                 // The declaration travels with the definition (ADR-0046); a record
                 // written before the field existed restores as a queue.
@@ -447,6 +453,7 @@ mod ns_schema_tests {
             source: "x".into(),
             encoding: Default::default(),
             idle_ttl_secs: None,
+            max_exec_secs: None,
             schema: Some(
                 serde_json::json!({"storage": {"collections": {"notes": {"schema": {"key_len": 8}}}}}),
             ),
@@ -488,6 +495,7 @@ mod ns_schema_tests {
                 source: "x".into(),
                 encoding: Default::default(),
                 idle_ttl_secs: None,
+            max_exec_secs: None,
                 schema: Some(effector.clone()),
             
                 concurrency: aura_booth::Concurrency::Queued,
@@ -515,6 +523,7 @@ mod ns_schema_tests {
             source: "(define (execute a) a)".into(),
             encoding: Default::default(),
             idle_ttl_secs: None,
+            max_exec_secs: None,
             schema: Some(full),
         
             concurrency: aura_booth::Concurrency::Queued,
@@ -536,6 +545,7 @@ mod tests {
             source: "(define (execute args) args)".into(),
             encoding: Default::default(),
             idle_ttl_secs: Some(300),
+            max_exec_secs: None,
             schema: Some(serde_json::json!({"lifecycle": {"idle_ttl": "300s"}})),
             concurrency: aura_booth::Concurrency::Queued,
         }

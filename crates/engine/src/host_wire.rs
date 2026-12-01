@@ -67,11 +67,12 @@ pub async fn resolve_host_call(
                 handler: handler.clone(),
                 args: args.clone(),
             };
-            wait_iterate(realm, iterate_op).await
+            wait_iterate(realm, instance, iterate_op).await
         }
         HostOp::IterateNext { stream_id } => {
             wait_iterate(
                 realm,
+                instance,
                 aura_booth::IterateOp::Next {
                     stream_id: stream_id.clone(),
                 },
@@ -81,6 +82,7 @@ pub async fn resolve_host_call(
         HostOp::IterateDispose { stream_id } => {
             wait_iterate(
                 realm,
+                instance,
                 aura_booth::IterateOp::Dispose {
                     stream_id: stream_id.clone(),
                 },
@@ -130,9 +132,10 @@ pub async fn resolve_host_call(
 /// verbs share over the wire.
 async fn wait_iterate(
     realm: &SharedRealm,
+    instance: &InstanceId,
     op: aura_booth::IterateOp,
 ) -> Result<serde_json::Value, String> {
-    let slot = aura_realm::Realm::iterate(realm, op)
+    let slot = aura_realm::Realm::iterate_from(realm, Some(instance), op)
         .await
         .map_err(|e| e.to_string())?;
     match slot {

@@ -13,10 +13,11 @@ use std::sync::Arc;
 /// from one reply.
 async fn aura_realm_call(
     realm: &SharedRealm,
+    caller: Option<&InstanceId>,
     op: aura_booth::IterateOp,
 ) -> anyhow::Result<serde_json::Value> {
     use aura_booth::call::Waited;
-    match Realm::iterate(realm, op).await?.wait().await? {
+    match Realm::iterate_from(realm, caller, op).await?.wait().await? {
         Waited::Done(result) => result,
         Waited::Pending(_) => Err(anyhow::anyhow!(
             "iterate is hot-tier only (ADR-0034 §5) — no pending slot exists"
@@ -64,6 +65,9 @@ impl Realm {
         let emit_realm = Arc::downgrade(&self_arc);
         let emitter = id.booth_type.clone();
         let caller = id.clone();
+        // The iterate handle names the instance that drives the stream: the
+        // cursor is addressed by id, and the id is checked against this owner.
+        let iterate_caller = id.clone();
         let mut ctx = aura_booth::Ctx::new(
             id.clone(),
             Arc::new(move |target, handler: &str, args| {
@@ -84,11 +88,12 @@ impl Realm {
             // executor and may outlive single jobs.
             Arc::new(move |op| {
                 let realm = iterate_realm.clone();
+                let me = iterate_caller.clone();
                 Box::pin(async move {
                     let realm = std::sync::Weak::upgrade(&realm).ok_or_else(|| {
                         anyhow::anyhow!("realm dropped: iterate after engine shutdown")
                     })?;
-                    aura_realm_call(&realm, op).await
+                    aura_realm_call(&realm, Some(&me), op).await
                 })
             }),
         );
@@ -177,6 +182,31 @@ impl Realm {
         let handle = tokio::runtime::Handle::current();
 
         let mut fns: std::collections::BTreeMap<String, HostFn> = Default::default();
+        // ctx.self (ADR-0043 §2, ADR-0042): THIS activation's identity. A
+        // struct, never a rendered string — the singleton renders as the empty
+        // key, and no payload key can alias into it.
+        let me = ctx.self_id.clone();
+        fns.insert(
+            "self".into(),
+            Arc::new(move |_arg: serde_json::Value| {
+                Ok(serde_json::json!({
+                    "booth_type": me.booth_type,
+                    "key": me.key.render(),
+                }))
+            }) as HostFn,
+        );
+        // ctx.origin: WHO SPOKE, when the delivery came off a queue (the row
+        // recorded the emitter). A caller-addressed job has no origin — the arm
+        // is absent rather than empty, so a handler can tell "nobody" from "an
+        // unnamed speaker".
+        if let Some(who) = ctx.origin.clone() {
+            fns.insert(
+                "origin".into(),
+                Arc::new(move |_arg: serde_json::Value| {
+                    Ok(serde_json::Value::String(who.clone()))
+                }) as HostFn,
+            );
+        }
         let invoke_handle = handle.clone();
         fns.insert(
             "invoke".into(),

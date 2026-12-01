@@ -6,6 +6,26 @@ use aura_booth::call::{CallId, CallSlot, CallSpec, PendingEntry, Tier};
 use aura_booth::{InstanceId, IterateOp, Job, JobKind};
 use std::time::{Duration, Instant};
 
+/// A stream's owner check: an id is an address, not a capability.
+fn stream_owner(
+    caller: Option<&InstanceId>,
+    entry: &crate::StreamEntry,
+    stream_id: &str,
+) -> anyhow::Result<()> {
+    if let (Some(who), Some(owner)) = (caller, entry.caller.as_ref()) {
+        if who != owner {
+            anyhow::bail!(
+                "iterate: stream '{stream_id}' was started by {}/{}, not by {}/{}",
+                owner.booth_type,
+                owner.key.render(),
+                who.booth_type,
+                who.key.render()
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Realm {
     pub fn declare_call(&mut self, booth_type: &str, spec: CallSpec) {
         self.call_specs.insert(booth_type.into(), spec);
@@ -21,6 +41,17 @@ impl Realm {
     /// handler with the original start args (envelope-mode handlers are
     /// stateless per call — the guard state is theirs).
     pub async fn iterate(self_arc: &SharedRealm, op: IterateOp) -> anyhow::Result<CallSlot> {
+        Self::iterate_from(self_arc, None, op).await
+    }
+
+    /// `caller` names the instance this stream is being driven FROM (a booth's
+    /// `ctx.iterate`) or `None` for a trusted host door (the gateway, a test).
+    /// The stream remembers it; Next/Dispose from another instance is refused.
+    pub async fn iterate_from(
+        self_arc: &SharedRealm,
+        caller: Option<&InstanceId>,
+        op: IterateOp,
+    ) -> anyhow::Result<CallSlot> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let (kind, stream, handler, args, target) = {
             let mut realm = self_arc.lock().await;
@@ -41,6 +72,7 @@ impl Realm {
                             target: target.clone(),
                             handler: handler.clone(),
                             args: args.clone(),
+                            caller: caller.cloned(),
                         },
                     );
                     (JobKind::Start, sid, handler, args, target)
@@ -54,6 +86,7 @@ impl Realm {
                             "iterate: stream '{stream_id}' not live (ended or released by eviction)"
                         )
                     })?;
+                    stream_owner(caller, entry, &stream_id)?;
                     (
                         JobKind::Next,
                         stream_id,
@@ -62,7 +95,11 @@ impl Realm {
                         entry.target.clone(),
                     )
                 }
-                IterateOp::Dispose { stream_id } => match realm.streams.remove(&stream_id) {
+                IterateOp::Dispose { stream_id } => {
+                    if let Some(entry) = realm.streams.get(&stream_id) {
+                        stream_owner(caller, entry, &stream_id)?;
+                    }
+                    match realm.streams.remove(&stream_id) {
                     // Dispose is idempotent (ADR-0034 §3): an unknown
                     // stream answers success without a job.
                     None => {
@@ -81,14 +118,15 @@ impl Realm {
                             )),
                         });
                     }
-                    Some(entry) => (
-                        JobKind::Dispose,
-                        stream_id,
-                        entry.handler.clone(),
-                        entry.args.clone(),
-                        entry.target,
-                    ),
-                },
+                        Some(entry) => (
+                            JobKind::Dispose,
+                            stream_id,
+                            entry.handler.clone(),
+                            entry.args.clone(),
+                            entry.target,
+                        ),
+                    }
+                }
             };
             (kind, stream, handler, args, target)
         };
@@ -200,6 +238,7 @@ impl Realm {
                             target: target.clone(),
                             handler: handler.clone(),
                             args: args.clone(),
+                            caller: None,
                         },
                     );
                     let inst = realm.instance(self_arc.clone(), &target).await?;

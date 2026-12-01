@@ -271,6 +271,17 @@ impl Realm {
                         index,
                         effector,
                     ) {
+                        // ADR-0038 §4(b): a scan that answers no instance reached
+                        // nobody — the same class as a payload missing its key
+                        // field, and recorded the same way. Leaving it silent was
+                        // the one delivery hole the invariant still had.
+                        Ok(rows) if rows.is_empty() => {
+                            let mut realm = self_arc.lock().await;
+                            realm
+                                .dead_events
+                                .push(event, data.clone(), DeadReason::NoTarget);
+                            continue;
+                        }
                         Ok(rows) => rows.into_iter().map(InstanceKey::Named).collect(),
                         Err(e) => {
                             // A broken reference (undeclared collection/index)

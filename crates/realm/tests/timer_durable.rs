@@ -112,3 +112,88 @@ async fn boot_arms_what_the_table_owes_and_a_due_row_fires_once() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// ADR-0016 §1, the sentence the durable tier exists for: a wake may be
+/// scheduled for a window LONGER than the instance's residency. Eviction
+/// therefore takes the instance's reclaim entries and its ordinary deliveries,
+/// and leaves a durable delivery armed — the wake re-activates the instance
+/// when it fires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eviction_takes_reclaim_entries_but_leaves_a_durable_wake() {
+    let dir = dir("evict");
+    let root = MqStore::fjall(okm_core::FjallStore::open(&dir, "aura").unwrap());
+    let store = MqStore::for_realm(&root, aura_realm::RealmId::Persisted(1)).unwrap();
+    let realm = Realm::with_mq(aura_realm::RealmId::Persisted(1), store.clone())
+        .unwrap()
+        .shared_async()
+        .await
+        .unwrap();
+    let handle = realm.lock().await.timers.clone();
+    let table = timer_entry::table(store).unwrap();
+
+    handle.register_durable(target(), "wake-long".into(), Duration::from_secs(600));
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if !timer_entry::all(&table).unwrap().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(timer_entry::all(&table).unwrap().len(), 1, "the row exists");
+
+    // Exactly what `evict_instance` asks the driver for.
+    handle.cancel_target(&target());
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        timer_entry::all(&table).unwrap().len(),
+        1,
+        "a durable wake outlives the instance it is going to wake"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The allocator resumes above the ids the table already names. Without the
+/// seed, the first registration after a restart reuses a restored id and
+/// `durable.insert` maps the new timer onto the OLD row — that row then fires
+/// forever while the new one is purged by the wrong fire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fresh_registration_never_reuses_a_restored_id() {
+    let dir = dir("ids");
+    let root = MqStore::fjall(okm_core::FjallStore::open(&dir, "aura").unwrap());
+    let store = MqStore::for_realm(&root, aura_realm::RealmId::Persisted(1)).unwrap();
+    let due = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 600_000;
+    let table = timer_entry::table(store.clone()).unwrap();
+    timer_entry::put(
+        &table,
+        TimerEntryKey {
+            due_ms: due,
+            id: 7,
+        },
+        "turn",
+        "device-a",
+        "restored",
+    )
+    .unwrap();
+
+    let realm = Realm::with_mq(aura_realm::RealmId::Persisted(1), store.clone())
+        .unwrap()
+        .shared_async()
+        .await
+        .unwrap();
+    let handle = realm.lock().await.timers.clone();
+
+    let fresh = handle.register_durable(target(), "new".into(), Duration::from_secs(600));
+    assert!(
+        fresh.0 > 7,
+        "the allocator must start above the restored id, got {}",
+        fresh.0
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

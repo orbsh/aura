@@ -27,6 +27,11 @@ pub struct PersistedBooth {
     pub encoding: crate::Encoding,
     /// Per-type idle TTL, seconds; absent = realm default.
     pub idle_ttl_secs: Option<u64>,
+    /// Execution budget per job (ADR-0016 §3c), seconds; absent = no watchdog.
+    /// Defaulted so a record written before the field existed restores as a
+    /// type with no budget — the behaviour it actually had.
+    #[serde(default)]
+    pub max_exec_secs: Option<u64>,
     /// Metadata extracted from `interface_schema()` introspection at
     /// upload (receives/emits/lifecycle), kept verbatim (interface
     /// artifact — the LLM/script-side JSON contract).
@@ -54,6 +59,7 @@ impl PersistedBooth {
             source: source.clone(),
             encoding: *encoding,
             idle_ttl_secs: booth.idle_ttl.map(|d| d.as_secs()),
+            max_exec_secs: booth.max_exec.map(|d| d.as_secs()),
             schema: None,
             concurrency: booth.concurrency,
         })

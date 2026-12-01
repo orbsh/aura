@@ -277,6 +277,12 @@ pub struct StreamEntry {
     pub target: InstanceId,
     pub handler: String,
     pub args: serde_json::Value,
+    /// The instance whose `ctx.iterate` started this stream; `None` for a
+    /// trusted host door (the WS gateway, a test). Next/Dispose from a
+    /// DIFFERENT instance is refused — an id is an address, never a
+    /// capability (ADR-0034 §2's "unguessable" is a claim about entropy, and
+    /// the counter it actually is carries none).
+    pub caller: Option<InstanceId>,
 }
 
 /// One live effector connection's registry entry: the writer channel plus

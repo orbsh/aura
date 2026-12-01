@@ -54,8 +54,14 @@ impl Engine {
         // plane's okm instance (booth_defs beside mq/state) — which is
         // `main`'s own slice of the keyspace (ADR-0050): the plan's rows are
         // read from the realm prefix they were written under.
+        // The stored schema IS the declaration (4.5b: introspect ONCE, at
+        // upload). Re-introspecting at boot asked the carrier a second time and
+        // wrote the answer back — a boot whose carrier could not answer erased
+        // the type's schema, its routes and its `ctx.store` plan. The row wins.
         for def in aura_realm::meta::load_all(&main_store)? {
-            engine.register(def.to_type()).await?;
+            engine
+                .register_into_with(&engine.realm, def.to_type(), def.schema.clone())
+                .await?;
         }
         Ok(engine)
     }
@@ -235,6 +241,19 @@ impl Engine {
                     .and_then(parse_ttl)
                 {
                     booth.idle_ttl = Some(ttl);
+                }
+            }
+            // Execution budget (ADR-0016 §3c): the type declares it in the same block
+            // the idle TTL rides. Without this read the declaration was inert —
+            // `max_exec` existed only on the Rust builder, so a script type
+            // could never have a watchdog.
+            if booth.max_exec.is_none() {
+                if let Some(budget) = schema
+                    .get("lifecycle")
+                    .and_then(|l| l.get("max_exec"))
+                    .and_then(aura_booth::lifecycle::duration)
+                {
+                    booth.max_exec = Some(budget);
                 }
             }
             // The instance's concurrency is the BOOTH's declaration (ADR-0046): a

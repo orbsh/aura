@@ -160,3 +160,18 @@ internal LAYOUT, and its storage vocabulary is the instance key.**
 - **Open (not design)**: the exact shape of the head read helper (`reduce_get`
   through the generated entry-key function) and whether `instance_key_of` keeps
   its ops-facing name.
+
+## Errata (2026-12-01, the append as built)
+
+`mq::append` writes the row in TWO puts: first `&MqData {}` (which folds `Count`
+and `HighWater(seq)`), then a `Variant::Map` carrying the payload — okm's typed
+`put` routes a map to the dynamic segment only. §3's "the data row's own put folds
+it" is therefore true of the FIRST put, and "issuer and payload land together" is
+not: a crash between them leaves a sequence issued with no payload, and a consumer
+reads that row as an empty object.
+
+That is the cost of a typed table with no declared payload fields. One put that
+folds the reduces AND writes the dynamic segment is an okm API question — aura
+cannot express it without such a call — so the window is recorded rather than
+assumed away. The same discrepancy makes §3's "one fewer write per append" an
+undercount: this shape is two.

@@ -37,13 +37,13 @@ fn script() -> &'static str {
   (hash "armed" 1))
 
 ;; The delivery path: the wheel delivers an `__on_timer` job whose args
-;; carry the tag; the handler records it (put id=7, tag as count seed —
-;; any write proves the job ran; the tag round-trips through the value).
+;; carry a LIST of tags (`{"tags": [...]}`, ADR-0016 §1 — a lone timer is a
+;; one-element list); the handler records the write and echoes the list back.
 (define (__on_timer args)
   (ctx.store (hash "collection" "ticks" "op" "put_document"
                         "key" (hash "id" 7)
                         "doc" (hash "count" 1)))
-  (hash "woke" (hash-ref args "tag")))
+  (hash "woke" (hash-ref args "tags")))
 
 ;; Read back what the timer delivery wrote.
 (define (check args)

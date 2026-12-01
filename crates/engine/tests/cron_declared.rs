@@ -57,7 +57,7 @@ fn declaring(extra: &str) -> String {
     (ctx.store (hash "collection" "ticks" "op" "put_document"
                      "key" (hash "id" 7)
                      "doc" (hash "count" (if (void? cur) 1 (+ 1 (hash-ref cur "count")))
-                                 "tag" (hash-ref args "tag")))))
+                                 "tag" (if (equal? (hash-ref args "tags") (list "beat")) "beat" "other")))))
   (hash "woke" 1))
 (define (check args)
   (hash "fired" (ctx.store (hash "collection" "ticks" "op" "get_document" "key" (hash "id" 7)))))"#,

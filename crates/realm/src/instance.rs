@@ -1133,10 +1133,16 @@ impl Realm {
         }
     }
 
-    pub async fn deliver_timer(realm: SharedRealm, target: InstanceId, tag: String) {
+    /// Deliver one wake. The payload is ALWAYS `{"tags": [...]}`: a burst is one
+    /// job carrying every tag that came due at that wake (ADR-0016 §1), and a lone
+    /// timer is a one-element list. There is no `tag` key — a payload that reads one
+    /// way for one timer and another way for two would make a handler's meaning
+    /// depend on traffic. A duplicate name means two registrations both came due; a
+    /// handler that re-arms per name must re-arm for EVERY element.
+    pub async fn deliver_timer(realm: SharedRealm, target: InstanceId, tags: &[String]) {
         let job = aura_booth::QueuedJob {
             handler: "__on_timer".into(),
-            args: serde_json::json!({ "tag": tag }),
+            args: serde_json::json!({ "tags": tags }),
         };
         Self::run_job_queued(realm, &target, job, "__on_timer", None).await;
     }

@@ -87,8 +87,13 @@ Deliver entries follow the ordinary job path:
   as long as the booth keeps asking — no "self-feeding immortal"
   residency.
 - **Persistence question — timers do NOT survive eviction, by default.** A timer is in-memory scheduling state like a queue, and a booth's durable truth lives in its declared collections. But two krystallizer cases need timers to outlive eviction: the 50-minute compression wake and cron. Therefore a timer may be registered as **durable**: a row in the realm's timer table `TimerEntry` at ns 27, in the event plane's band (ADR-0040), keyed by due time so that one range read rebuilds the wheel at boot and a due scan after a restart finds everything that came due while nothing was running. This is where the durability that this record once hung on `StateStore` lives — that store no longer exists (ADR-0026 §3), and the timer row is plane data (when to wake an instance), not booth data, so it does not belong in any type's ns either. In-memory timers die with eviction — the cheap default for short windows (interrupt checks) where a cold re-arm on the next real event is correct.
-- ~~**Coalescing**: multiple due timers for one target coalesce into one
-  job with a list of due tags~~ *Not implemented (2026-12-01): each expiry is
+- **Coalescing**: multiple due timers for one target coalesce into one
+  job carrying a list of due tags. *Landed 2026-12-01 (it had been recorded as
+  not implemented the same day): a wake drains every entry already due and groups
+  by target, so the payload is always `{"tags": [...]}` in due order. A lone
+  timer is a one-element list, duplicates are kept, and there is no single-`tag`
+  shape — a payload that read differently for one timer and for two would make a
+  handler's meaning depend on traffic.*
   its own `__on_timer` wake carrying one tag — see the errata.*
 
 ### 2. Cancel and re-arm
@@ -269,7 +274,10 @@ implemented.
   could not outlive a 5-minute residency, the exact case §1 introduces the tier
   for. `cancel_kind` now skips a durable `Deliver`; reclaim entries and ordinary
   deliveries still die with the instance.
-- **Coalescing is NOT implemented.** "Multiple due timers for one target
-  coalesce into one job with a list of due tags" is not what the driver does:
-  each expiry is its own `__on_timer` wake carrying one tag. Recorded as an open
+- **Coalescing landed 2026-12-01**, hours after this record called it missing.
+  The driver takes every entry already due at a wake and groups deliveries by
+  target, so one burst is one `__on_timer` with `{"tags": [...]}`; a lone timer
+  is a one-element list and a repeated name means two spent wakes. The realm-side
+  regrouping is a pure function (`group_deliveries`) with its own tests; gravity's
+  `__on_timer` hook loops over the list.
   item, not as current behaviour.

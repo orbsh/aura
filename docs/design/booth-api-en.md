@@ -122,7 +122,9 @@ following — each takes one JSON argument and returns a JSON value:
   next drain; events after the skip flow normally)
 - `ctx.timer.register({"at_ms": ..., "tag": ..., "durable": false})` → `{"timer_id": n}`
   (ADR-0016 §3b — the imperative timer: delivers an `__on_timer` queue
-  job carrying the `tag` after `at_ms` milliseconds from now; the wake
+  job carrying `{"tags": [...]}` — every tag due at that wake, in due order, a
+  lone timer being a one-element list (ADR-0016 §1's coalescing contract) —
+  after `at_ms` milliseconds from now; the wake
   time is computed at runtime by the booth, not declared statically.
   Two tiers, chosen per registration: the default lives in the wheel for
   the process lifetime, and `durable: true` writes a row in ns 27

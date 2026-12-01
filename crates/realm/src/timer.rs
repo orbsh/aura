@@ -17,9 +17,30 @@ use crate::mq::MqStore;
 use crate::timer_entry::{self, TimerEntryKey, TimerTable};
 use crate::InstanceId;
 use std::collections::HashMap;
+use futures_util::FutureExt;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::time::DelayQueue;
+
+/// Coalesce a burst's deliveries: one `(target, tags)` per instance, in
+/// first-seen order, duplicates kept in due order. This is the whole of
+/// ADR-0016 §1's merging rule, kept pure so it can be tested without a wheel.
+fn group_deliveries<K: std::hash::Hash + Eq + Clone>(
+    deliveries: Vec<(K, String)>,
+) -> Vec<(K, Vec<String>)> {
+    let mut order: Vec<K> = Vec::new();
+    let mut groups: HashMap<K, Vec<String>> = HashMap::new();
+    for (target, tag) in deliveries {
+        if !groups.contains_key(&target) {
+            order.push(target.clone());
+        }
+        groups.entry(target).or_default().push(tag);
+    }
+    order
+        .into_iter()
+        .filter_map(|target| groups.remove(&target).map(|tags| (target, tags)))
+        .collect()
+}
 
 /// Opaque timer handle. Cancellation is by id; unknown ids are
 /// already-fired or already-cancelled timers — `cancel` is idempotent by
@@ -277,9 +298,17 @@ impl TimerDriver {
                         }
                         continue;
                     };
-                    let (id, entry) = expired.into_inner();
-                    self.index.remove(&id);
-                    self.fire(id, entry).await;
+                    // EVERY entry already due belongs to this wake: ADR-0016 §1
+                    // coalesces a burst into ONE `__on_timer` carrying a list of
+                    // tags — one job and one activation instead of N.
+                    let mut burst = vec![expired.into_inner()];
+                    while let Some(next) = std::future::poll_fn(|cx| self.queue.poll_expired(cx))
+                        .now_or_never()
+                        .flatten()
+                    {
+                        burst.push(next.into_inner());
+                    }
+                    self.fire_burst(burst).await;
                 }
             }
         }
@@ -444,28 +473,46 @@ impl TimerDriver {
         }
     }
 
-    async fn fire(&mut self, id: TimerId, entry: Entry) {
-        // The row goes when the wake is spent: this table keeps no history.
+    /// Spend one entry: the durable row goes when the wake is spent (this table
+    /// keeps no history), and the wheel forgets the id.
+    fn spend(&mut self, id: TimerId) {
+        self.index.remove(&id);
         if let Some(row) = self.durable.remove(&id) {
             if let Err(error) = timer_entry::purge(&self.timers, &row) {
                 eprintln!("aura: fired timer row not purged ({id:?}): {error}");
             }
         }
-        let Some(realm) = std::sync::Weak::upgrade(&self.realm) else {
-            return;
-        };
-        match entry {
-            Entry::Deliver { target, tag } => {
-                crate::Realm::deliver_timer(realm.clone(), target, tag).await;
+    }
+
+    /// Fire one burst — everything that came due at the same wake (ADR-0016 §1).
+    /// Deliveries group by target, so a target woken N times in one burst gets ONE
+    /// job with N tags, in due order, duplicates kept (two registrations under one
+    /// name are two spent wakes; collapsing them would swallow the second). Reclaims
+    /// still act per entry, immediately.
+    async fn fire_burst(&mut self, burst: Vec<(TimerId, Entry)>) {
+        let mut deliveries: Vec<(InstanceId, String)> = Vec::new();
+        for (id, entry) in burst {
+            self.spend(id);
+            match entry {
+                Entry::Deliver { target, tag } => deliveries.push((target, tag)),
+                Entry::Reclaim { target, kind } => {
+                    let Some(realm) = std::sync::Weak::upgrade(&self.realm) else {
+                        return;
+                    };
+                    match kind {
+                        ReclaimKind::Idle => crate::Realm::evict_instance(realm, &target).await,
+                        ReclaimKind::Watchdog => {
+                            crate::Realm::watchdog_expiry(realm, &target).await
+                        }
+                    }
+                }
             }
-            Entry::Reclaim { target, kind } => match kind {
-                ReclaimKind::Idle => {
-                    crate::Realm::evict_instance(realm.clone(), &target).await;
-                }
-                ReclaimKind::Watchdog => {
-                    crate::Realm::watchdog_expiry(realm.clone(), &target).await;
-                }
-            },
+        }
+        for (target, tags) in group_deliveries(deliveries) {
+            let Some(realm) = std::sync::Weak::upgrade(&self.realm) else {
+                return;
+            };
+            crate::Realm::deliver_timer(realm, target, &tags).await;
         }
     }
 }
@@ -487,5 +534,41 @@ fn instance_key_of(rendered: &str) -> aura_booth::InstanceKey {
         aura_booth::InstanceKey::Singleton
     } else {
         aura_booth::InstanceKey::Named(rendered.to_string())
+    }
+}
+
+#[cfg(test)]
+mod coalesce_tests {
+    use super::group_deliveries;
+
+    #[test]
+    fn one_target_in_a_burst_is_one_wake_with_every_tag() {
+        let groups = group_deliveries(vec![
+            ("booth#a", "sweep".to_string()),
+            ("booth#a", "flush".to_string()),
+            ("booth#a", "sweep".to_string()),
+        ]);
+        assert_eq!(
+            groups,
+            vec![(
+                "booth#a",
+                vec!["sweep".to_string(), "flush".to_string(), "sweep".to_string()]
+            )],
+            "due order, and a repeated name is kept: two registrations under one name are two spent wakes"
+        );
+    }
+
+    #[test]
+    fn distinct_targets_stay_separate_and_keep_first_seen_order() {
+        let groups = group_deliveries(vec![
+            ("booth#b", "x".to_string()),
+            ("booth#a", "y".to_string()),
+            ("booth#b", "z".to_string()),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "booth#b");
+        assert_eq!(groups[0].1, vec!["x".to_string(), "z".to_string()]);
+        assert_eq!(groups[1].0, "booth#a");
+        assert_eq!(groups[1].1, vec!["y".to_string()]);
     }
 }

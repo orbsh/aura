@@ -42,7 +42,10 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             node_id: "local".into(),
-            realm: "default".into(),
+            // The realm `Engine::start` opens when no config names one. It is
+            // the same name the realm set creates at boot (`MAIN_REALM`), so a
+            // default boot and an explicit `node { realm "main" }` agree.
+            realm: "main".into(),
             engine: Engine::Memory,
             data_dir: None,
             code_base_url: None,

@@ -43,7 +43,10 @@ impl Engine {
         // every other one — and IT is the handle the engine's own surfaces
         // (register/emit/call, the boot reload) work against. Nothing here
         // writes a key that belongs to no realm.
-        let main = realm_set.open(aura_realm::realm_set::MAIN_REALM).await?;
+        // The realm this engine works against is the CONFIG's (ADR-0028: a
+        // deployment names it); the default is `main`, the name the realm set
+        // creates at boot. The field had no reader until now.
+        let main = realm_set.open(&config.realm).await?;
         let realm: SharedRealm = main.realm();
         let main_store = main.store();
         Realm::spawn_evictor(&realm);

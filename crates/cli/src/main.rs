@@ -27,7 +27,21 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
         .init();
-    let config = aura_config::EngineConfig::default();
+    // `--config <path>` boots from aura.kdl; without it the defaults apply
+    // (memory engine, realm `main`). The loader existed with no caller — a
+    // deployment could not change the realm its engine opens.
+    let config = match std::env::args().nth(1).as_deref() {
+        None => aura_config::EngineConfig::default(),
+        Some("--config") => {
+            let path = std::env::args()
+                .nth(2)
+                .ok_or_else(|| anyhow::anyhow!("--config needs a path"))?;
+            let root = aura_config::kdl::RootConfig::load(std::path::Path::new(&path))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            aura_config::EngineConfig::try_from(root).map_err(|e| anyhow::anyhow!("{e}"))?
+        }
+        Some(other) => anyhow::bail!("unknown argument `{other}` (supported: --config <path>)"),
+    };
     // Boot failure is a Result, not a panic: the CLI reports it and exits
     // non-zero like every other step of this program.
     let engine = aura_engine::Engine::start(&config)

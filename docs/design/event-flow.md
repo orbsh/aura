@@ -188,7 +188,7 @@
 - 匹配形状是集合不是单值：一个事件名可同时命中精确路由和若干通配路由，逐条独立投递。
 - **dead ring**（`realm.dead_events.push`：有界环形缓冲，进程内存、重启即空——它收
   「没送达的事实」作诊断输出，不是可重试的工作）。方向要分清：有路由匹配但实例没活着
-  不是丢失，是 backlog 写入（§6.1）。五个入口（`DeadReason`）：`NoRoute`（无任何路由匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、`NoTarget`（匹配并解析成功，但目标集合为空——扫描零命中，ADR-0038 §4(b) 的第三类）、`AppendFailed`（匹配到但 `mq::append` 存储故障）、`DeliveryFailed`（事实已入队、但声明的 entry 不存在或调用失败，ADR-0045）——没写完的事实与没人订阅共用一个观测面。
+  不是丢失，是 backlog 写入（§6.1）。六个入口（`DeadReason`）：`BrokenRoute`（匹配到路由但解析失败——扫描引用的 collection/index 未声明、或该类型没有存储计划；这是**注册错误**，不是"没人订阅"）、`NoRoute`（无任何路由匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、`NoTarget`（匹配并解析成功，但目标集合为空——扫描零命中，ADR-0038 §4(b) 的第三类）、`AppendFailed`（匹配到但 `mq::append` 存储故障）、`DeliveryFailed`（事实已入队、但声明的 entry 不存在或调用失败，ADR-0045）——没写完的事实与没人订阅共用一个观测面。
 - 持久真相源是 EventRoute 注册表（ns 25）：重启后路由存活，不需要重新内省脚本；
   内存 router 是它的热面，boot reload 时经同一注册代码重建。注册表行是
   订阅事实 + 压缩水位分母。

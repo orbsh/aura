@@ -274,7 +274,10 @@ inside a type is the identity** — the event name itself carries no subject.
 - **The dead ring** (`realm.dead_events.push`: a bounded ring buffer, process
   memory, empty on restart — it collects "facts that never reached anyone" as
   diagnostic output, not retryable work). Direction matters: a matched route whose
-  instance is not live is not a loss — it is a backlog write (§6.1). Five entries
+  instance is not live is not a loss — it is a backlog write (§6.1). Six entries
+  (`DeadReason`): `BrokenRoute` (a route matched but its resolution failed — the
+  scan's collection/index is undeclared, or the type has no storage plan: a
+  REGISTRATION fault, not "nobody subscribed")
   (`DeadReason`): `NoRoute` (no route matched at all); `MissingKeyField` (a route
   matched but the payload lacks the declared key field, ADR-0038 §4); `NoTarget`
   (the route resolved and its target set was EMPTY — a scan with no hit, ADR-0038

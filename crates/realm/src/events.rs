@@ -258,10 +258,13 @@ impl Realm {
                         realm.plan_of(&route.booth_type).cloned()
                     };
                     let Some(plan) = plan else {
+                        // The TYPE declared no storage plan, so its scan route
+                        // cannot be resolved: a registration fault, not a quiet
+                        // "nobody subscribed".
                         let mut realm = self_arc.lock().await;
                         realm
                             .dead_events
-                            .push(event, data.clone(), DeadReason::NoRoute);
+                            .push(event, data.clone(), DeadReason::BrokenRoute);
                         continue;
                     };
                     match store_exec::resolve_scan_targets(
@@ -291,7 +294,7 @@ impl Realm {
                             let mut realm = self_arc.lock().await;
                             realm
                                 .dead_events
-                                .push(event, data.clone(), DeadReason::NoRoute);
+                                .push(event, data.clone(), DeadReason::BrokenRoute);
                             continue;
                         }
                     }

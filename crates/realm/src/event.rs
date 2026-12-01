@@ -219,6 +219,11 @@ pub enum DeadReason {
     /// whose index answered no instance (ADR-0038 §4(b)'s third class — the
     /// fact reached nobody, which must be as observable as no route at all).
     NoTarget,
+    /// A route matched but its resolution could not be evaluated: a scan whose
+    /// declared collection/index/effector is missing or malformed. That is a
+    /// REGISTRATION fault, not "nobody subscribed" — recording it as `NoRoute`
+    /// sent operators looking for a missing subscriber that was never missing.
+    BrokenRoute,
     /// A route matched but persisting the fact failed (a storage fault).
     AppendFailed,
     /// A route matched, the fact persisted, and the body could not be CALLED: the declared entry
@@ -233,6 +238,7 @@ impl std::fmt::Display for DeadReason {
             DeadReason::NoRoute => "no-route",
             DeadReason::MissingKeyField => "missing-key-field",
             DeadReason::NoTarget => "no-target",
+            DeadReason::BrokenRoute => "broken-route",
             DeadReason::AppendFailed => "append-failed",
             DeadReason::DeliveryFailed => "delivery-failed",
         };

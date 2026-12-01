@@ -2,11 +2,11 @@
 
 State-in-one distributed Actor engine. Design: [aura-architecture.md](https://github.com/orbsh/wiki/blob/main/aura-architecture.md) (wiki).
 
-Compute-storage-unified modern distributed Actor engine: no SQL, no external cache lock, no multi-DB sync. State managed by Actors automatically — modify context in memory, the Rust runtime handles concurrency and multi-machine backup.
+Compute-storage-unified modern distributed Actor engine: no SQL, no external cache lock, no multi-DB sync. State managed by Actors automatically — modify context in memory, the Rust runtime handles concurrency; the state stays on its home node (federation ruling, ADR-0013 — nothing replicates).
 
 - Single binary, zero runtime dependencies (no Docker, no etcd, no database)
 - Rust shell + Steel/Python embedded carriers, induction/Exec out-of-process — all imported from the effector runtime (one carrier set serves embedded booths and the remote effector)
-- Definitions and engine metadata per-node (single okm instance, ADR-0025; control-plane single-writer, no consensus); booth state in type-scoped okm collections (ADR-0026) on Fjall (local) or SlateDB + S3 (cloud-native) — keyspace map: [docs/design/ns-layout.md](docs/design/ns-layout.md)
+- Definitions and engine metadata per-node (single okm instance, ADR-0025; control-plane single-writer, no consensus); booth state in type-scoped okm collections (ADR-0026) on Fjall (local); the SlateDB option is a settled CONFIG shape whose adapter has not landed (PLAN, Phase 4) — keyspace map: [docs/design/event-flow.md §7](docs/design/event-flow.md)
 - Single-node start; federation via well-known protocol authentication, user data stays on its home node
 
 Agent components on top: Gravity (turn executor, Actor type), Effector (execution base / remote effector), Prism (entry: WS gateway + CLI over WS).

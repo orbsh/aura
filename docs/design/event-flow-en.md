@@ -274,11 +274,13 @@ inside a type is the identity** — the event name itself carries no subject.
 - **The dead ring** (`realm.dead_events.push`: a bounded ring buffer, process
   memory, empty on restart — it collects "facts that never reached anyone" as
   diagnostic output, not retryable work). Direction matters: a matched route whose
-  instance is not live is not a loss — it is a backlog write (§6.1). Three entries
-  (`DeadReason`): `NoRoute` (no route matched at all), `MissingKeyField` (a route
-  matched but the payload lacks the declared key field, ADR-0038 §4), and
-  `AppendFailed` (matched but the `mq::append` storage fault — "facts that were
-  never written" share the observation surface with "nobody subscribed").
+  instance is not live is not a loss — it is a backlog write (§6.1). Five entries
+  (`DeadReason`): `NoRoute` (no route matched at all); `MissingKeyField` (a route
+  matched but the payload lacks the declared key field, ADR-0038 §4); `NoTarget`
+  (the route resolved and its target set was EMPTY — a scan with no hit, ADR-0038
+  §4(b)'s third class); `AppendFailed` (matched but the `mq::append` storage
+  fault); `DeliveryFailed` (the fact reached its subscriber's queue and the
+  declared entry could not be called, ADR-0045).
 - The persisted source of truth is the EventRoute registry (ns 25): routes
   survive restart without re-introspecting scripts; the in-memory router is its
   hot face, rebuilt on boot reload through the SAME registration code. Registry
@@ -300,7 +302,7 @@ slice   key_field empty     → InstanceKey::Singleton            (key-less deli
         absent / non-string → a MALFORMED event: dead ring with
                               MissingKeyField (ADR-0038 §4)
 target  InstanceId{ booth_type,
-          key = the singleton instance's key "__singleton__" (key-less)
+          key = InstanceKey::Singleton (key-less; it renders as the EMPTY string — ADR-0042)
               / the slice value (keyed) }
 activate  target not in the instance table → instance() first, BEFORE the write
           (same pass; activation precedes enqueue)
@@ -404,9 +406,7 @@ denominator is the **EventRoute registry**, not the raw cursor keys:
 One realm's persistent plane = one okm instance; the framework low block has two
 bands (ADR-0040): **the event plane, ns 20–29**, and **the meta plane, ns 30–39**
 (inside a band, table order is conceptual — vocabulary → data → positions →
-registry); **booth type nss** allocate at runtime from 100; `24` (vacated when
-ADR-0041 retired MqHead) and `27–29` (the event plane's empty middle; 26 is the PlaneVersion marker row since 2026-10-12), plus `33–99`,
-stay reserved.
+registry); **booth type nss** allocate at runtime from 100; the empty numbers are `24` (vacated when ADR-0041 retired MqHead) and `28–29`, and `26` is the PlaneVersion marker row (retired by ADR-0040, code to follow), while `33–35` and `39–99` stay reserved — `36`/`38` are taken by the resource plane and `37` retired with ADR-0049.
 
 The framework low block (ADR-0040, landed). **Full key/value layouts — field order,
 widths, sentinels and the index/reduce shapes — live in §2's landing lines per step;
@@ -421,10 +421,16 @@ this table is the index, and the authoritative definition lives in the code
 | 23 | MqCursor | `[event_id u32][instance_key_id u32][booth_id u32]` | subscription cursor: last consumed seq, monotonic; the third segment is the ns 30 booth id; `last_active_ms` joins the row (ADR-0039 §2); no physical partition (ADR-0041 §4) | mq.rs |
 | 24 | — (empty) | | the write head retired with MqHead; MqData's `HighWater(seq)` carries it (ADR-0041 §3) | |
 | 25 | EventRoute | `[event_id u32][booth_id u32]` | persisted subscription registry (`by_booth` index); wildcards ride the same row shape storing the PATTERN; `booth_id` = the ns 30 booth id | mq.rs |
-| 26 | PlaneVersion | `b"plane-version"` | the data-plane layout version marker (ADR-0040 Update, 2026-10-12): ONE raw key/value row, not a table (no derive — a marker, not a collection); seeded at first boot, checked at every boot after, a mismatch is a boot error carrying the wipe instruction. The silent-decode failure (an old-layout store decodes its rows as the new tables — the new meta band sits on the old event plane's numbers) becomes the node refusing to start | meta.rs |
+| 26 | PlaneVersion | `b"plane-version"` | the data-plane layout version marker (ADR-0040 Update, 2026-10-12): ONE raw key/value row, not a table (no derive — a marker, not a collection); seeded at first boot, checked at every boot after, a mismatch is a boot error carrying the wipe instruction. ADR-0040 later ruled it OUT (2026-11-09, per-table faces answer instead); the code still writes it until that unit lands | meta.rs |
+| 27 | TimerEntry | `[due_ms u64][id u64]` | the durable wake (ADR-0016 §1, landed 2026-11-09): one row per wake, the wheel rebuilt from the table at boot; `by_due` index; the driver's ids resume ABOVE the table's maximum after a restart | timer_entry.rs |
 | 30 | **BoothName** (was TypeName; renamed dbc5d60, renumbered Phase 4.18) | `id u32` | the unique booth-TYPE dictionary: `by_name` index + `HighWater(id)` preset + data-ns allocation (`100+id`); resolves BOTH ways (name→id `resolve_booth_id`, id→name `booth_name_of`) | meta.rs |
 | 31 | BoothDef | `booth_id u32` | booth definition row per type: name/language/encoding/idle_ttl + the `code_sha256` pointer; the introspected schema rides the dynamic segment (structured nTLV, never opaque text) | meta.rs |
 | 32 | CodeBlob | `sha256 [u8;32]` | content-addressed code bytes (ADR-0027): pure content rows, immutable by construction — same key different bytes is a hash collision, not a state | meta.rs |
+| 36 | **Grant** (ADR-0049; ADR-0048's Resource is superseded) | `[disc u64][id u64]` | one grant per kind: `id` = the kind's position in `KINDS = [git, object, archive]`; `base`/`mode`/`desc`/`secret_name` are declared fields — there is no `owner` and no `by_owner` index (the tenant is a path prefix the venue composes, not a row) | realm/resources.rs |
+| 37 | — (retired, ADR-0049) | | the version table is withdrawn: a store already keeps its own history (a git ref, an object version, a rustic snapshot), and a second pointer only disagrees with the truth. The number is never reused | |
+| 38 | ResourceSecret | `[disc u64][id u64]` | the keys a grant row NAMES, value here. The separate ns is structural: a booth's store plan addresses only its own ns (`100+id`), so these rows are unreachable to it | realm/resources.rs |
+
+The root table **RealmRow (ns 256, ADR-0050)** is in neither band: it sits above every framework band and cannot collide with the booth run `100+id` (the reason lives in `realm_set.rs`'s header).
 
 The event plane's own subscriber-identity dictionary (the old ns 33) is **deleted**
 (ADR-0038 §2) and takes no number in the new bands; with it the double-dictionary

@@ -188,10 +188,7 @@
 - 匹配形状是集合不是单值：一个事件名可同时命中精确路由和若干通配路由，逐条独立投递。
 - **dead ring**（`realm.dead_events.push`：有界环形缓冲，进程内存、重启即空——它收
   「没送达的事实」作诊断输出，不是可重试的工作）。方向要分清：有路由匹配但实例没活着
-  不是丢失，是 backlog 写入（§6.1）。三个入口（`DeadReason`）：`NoRoute`（无任何路由
-  匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、
-  `AppendFailed`（匹配到但 `mq::append` 存储故障——没写完的事实与没人订阅共用一个
-  观测面）。
+  不是丢失，是 backlog 写入（§6.1）。五个入口（`DeadReason`）：`NoRoute`（无任何路由匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、`NoTarget`（匹配并解析成功，但目标集合为空——扫描零命中，ADR-0038 §4(b) 的第三类）、`AppendFailed`（匹配到但 `mq::append` 存储故障）、`DeliveryFailed`（事实已入队、但声明的 entry 不存在或调用失败，ADR-0045）——没写完的事实与没人订阅共用一个观测面。
 - 持久真相源是 EventRoute 注册表（ns 25）：重启后路由存活，不需要重新内省脚本；
   内存 router 是它的热面，boot reload 时经同一注册代码重建。注册表行是
   订阅事实 + 压缩水位分母。
@@ -210,7 +207,7 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
       payload[key_field]    → InstanceKey::Named(该值)          （恰好一个目标）
       字段缺失 / 非字符串    → 畸形事件：落 dead ring（MissingKeyField，ADR-0038 §4）
 目标  InstanceId{ booth_type,
-        key = 单例实例 key "__singleton__"（无键时）
+        key = InstanceKey::Singleton（无键时；渲染为空串，不是哨兵字符串——ADR-0042）
             / 切片值（键位时） }
 激活  目标不在实例表 → 先 instance() 拉起，再投递（同一 pass 内，先激活后写入）
 入队  mq::append(event, &InstanceKey, payload) → MqData（ns 22）
@@ -285,8 +282,7 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
 
 一个 realm 的持久面 = 一个 okm 实例；框架低位块分两段（ADR-0040）：**事件面 ns 20–29**、
 **meta 面 ns 30–39**（段内表序是概念序：词汇 → 数据 → 位置 → 注册表）；**摊位类型 ns**
-运行时从 100 起分配；空段 `24`（ADR-0041 撤 MqHead 后腾出）与 `27–29`（事件面空段；26 自 2026-10-12 起为 PlaneVersion 标记行）、
-`33–99` 预留。
+运行时从 100 起分配；空段为 `24`（ADR-0041 撤 MqHead 后腾出）与 `28–29`；`26` 是 PlaneVersion 标记行（ADR-0040 已裁撤、代码待跟）、`33–35` 与 `39–99` 预留——`36`/`38` 已被 resource 面占用，`37` 随 ADR-0049 退役。
 
 框架低位块（ADR-0040，已落）。**键/值完整布局——字段顺序、宽度、哨兵与索引/reduce 形态
 ——见 §2 各步的落点行；本表是索引，权威定义住代码（`#[ok_ns]`/`#[ok_layout]`）**：
@@ -299,13 +295,16 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
 | 23 | MqCursor | `[event_id u32][instance_key_id u32][booth_id u32]` | 订阅游标：最后消费 seq，单调不回卷；第三段 = ns 30 的 booth id；另增 `last_active_ms`（ADR-0039 §2）；无物理分区（ADR-0041 §4） | mq.rs |
 | 24 | —（空） | | 写头随 MqHead 撤销，改由 MqData 的 `HighWater(seq)` 承载（ADR-0041 §3） | | 
 | 25 | EventRoute | `[event_id u32][booth_id u32]` | 持久订阅注册表（`by_booth` 索引）；通配同行形态存模式串；`booth_id` = ns 30 的 booth id | mq.rs |
+| 27 | TimerEntry | `[due_ms u64][id u64]` | 持久唤醒（ADR-0016 §1，2026-11-09 落地）：一行一次唤醒，boot 时整表重建轮盘；`by_due` 索引；驱动分配的 id 在重启后从表内最大值之上续号 | timer_entry.rs |
 | 26 | PlaneVersion | `b"plane-version"` | 数据面布局版本标记（ADR-0040 Update，2026-10-12）：单行原始键值，非表（无 derive——它是标记不是 collection）；首 boot 种子、此后每 boot 校验，不匹配 = boot error 带清除指引。旧布局存储把旧行解码成新表（新 meta 段落在旧事件面号上）的静默失败，由此变成节点拒绝启动 | meta.rs |
 | 30 | **BoothName**（原 TypeName；改名 dbc5d60、改号 Phase 4.18） | `id u32` | 摊位类型唯一字典：`by_name` 索引 + `HighWater(id)` preset + 数据 ns 分配（`100+id`）；双向解析（名→id `resolve_booth_id`、id→名 `booth_name_of`） | meta.rs |
 | 31 | BoothDef | `booth_id u32` | 摊位定义行：name/language/encoding/idle_ttl + `code_sha256` 指针；introspected schema 走动态段 nTLV | meta.rs |
 | 32 | CodeBlob | `sha256 [u8;32]` | 代码字节内容寻址（ADR-0027）：纯内容行，构造性不可变 | meta.rs |
-| 36 | Resource | `[disc u64][seq u64]` | 资源名册（ADR-0048）：`owner`/`rkind` 是**声明字段**不是键（okm 的键是定宽有类型字段，只有末段可变宽），`by_owner` 索引承担"我拥有的一切"；行里只写密钥编号与名字，值不在此表 | realm/resources.rs |
-| 37 | ResourceVersion | `[disc u64][version u64]` | 每个已发布版本一行，`previous` 相连：撤销是一次读，历史不需要"某资源的版本"索引 | realm/resources.rs |
-| 38 | ResourceSecret | `[disc u64][seq u64]` | 资源行**指名**的钥匙，值在此。独立 ns 是结构性的：booth 的 store plan 只有自己的 ns（100+），这张表它们寻址不到 | realm/resources.rs |
+| 36 | **Grant**（ADR-0049 起；ADR-0048 的 Resource 已改） | `[disc u64][id u64]` | 每 kind 一条授权：`id` = kind 在 `KINDS = [git, object, archive]` 里的序号；`base`/`mode`/`desc`/`secret_name` 是声明字段——没有 `owner`，也没有 `by_owner` 索引（租户是 venue 组合的路径前缀，不是一行） | realm/resources.rs |
+| 37 | —（退役，ADR-0049） | | 版本表撤销：store 自己就是历史（git ref / 对象版本 / rustic 快照），再存一份指针只会与真相彼此矛盾。号位不复用 | |
+| 38 | ResourceSecret | `[disc u64][id u64]` | 授权行**指名**的钥匙，值在此。独立 ns 是结构性的：booth 的 store plan 只有自己的 ns（100+），这张表它们寻址不到 | realm/resources.rs |
+
+根表 **RealmRow（ns 256，ADR-0050）** 不在这两块里：它高于所有框架段，也不与摊位段 `100+id` 重叠（理由住在 `realm_set.rs` 的文件头）。
 
 事件面自留的订阅者身份字典（旧 ns 33）**已删除**（ADR-0038 §2），不占新分段任何号位；
 双字典的收编由此完成——唯一字典 = ns 30。

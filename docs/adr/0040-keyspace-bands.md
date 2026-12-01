@@ -113,3 +113,25 @@ message's instruction, executable by whoever sees the boot fail.
   the new numbers where they name one.
 - **`ns-layout.md`/`ns-layout-en.md`**: pointers, no change (they name no
   numbers).
+
+## Errata (2026-12-01, three later rulings)
+
+The body above records the bands as decided on 2026-10-02. Three accepted
+rulings landed afterwards and the table above did not follow them; the code
+annotations win, and the current rows are:
+
+- **21** is `InstanceKeyRegistry`, not `PartitionName` (ADR-0041 §1): the table
+  is the instance-key dictionary.
+- **24** is EMPTY. `MqHead` retired with ADR-0041 §3; the write head is
+  `MqData`'s `HighWater(seq)`.
+- **27** is BUILT (`crates/realm/src/timer_entry.rs`, PLAN 4.8, landed
+  2026-11-09): "not built yet" is stale.
+- **36/37/38**: ADR-0049 replaced the resource registry with one grant per kind.
+  The grant table is ns 36 (key `{disc, id}`, `id` = the kind's number, no
+  `by_owner` index), the secrets stay at 38, and **37 is retired** with the
+  version table. A retired number is never reused.
+- **26** retires by this file's own paragraph above (decided 2026-11-09); the
+  code still writes the marker until per-table faces land, so `event-flow` §7
+  still lists it. The decision, not the code, is the terminal state.
+- The reserved list is therefore `28–29`, `33–35`, `39–99`, plus the retired 24
+  and 37.

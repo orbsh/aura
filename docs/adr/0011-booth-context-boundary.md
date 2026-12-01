@@ -2,6 +2,14 @@
 
 **Status:** Accepted (2026-09-12)
 
+> **Update (2026-12-01, ADR-0043):** the placement rules and the table below are
+> superseded in full. `ctx` is ONE ambient object and the admission test is
+> DIRECTION (host → booth is an export/return; booth → host is a ctx member; the
+> deployment plane is neither). `emit`/`on` are ctx members, the lifecycle hooks
+> fold into `ctx.on`, the script entry is payload-only (`def handler(args)`) with
+> ctx ambient, and the Rust form is `Fn(&Ctx, Value)`. This page stays as the
+> decision of its day; ADR-0043 is the current form.
+
 ## Context
 
 A Booth sees exactly two things from the host: the ambient `ctx` object and, per delivery,

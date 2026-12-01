@@ -31,7 +31,7 @@ architecture's own rulings:
 
 - Emit = append to `[mq-data]` (durable, same engine as booth state).
 - Consumption = range scan from the subscriber's cursor, then cursor advance.
-- Subscribe = register a cursor at *now* (a new subscriber does not replay history).
+- ~~Subscribe = register a cursor at *now* (a new subscriber does not replay history).~~ *Superseded (ADR-0041 §3, as implemented): there is no separate subscription step — a type's first activation reads cursor 0, so it replays whatever the queue still retains. The retention window, not the cursor's initial position, is the bound.*
 - Serial-per-instance semantics are preserved by the per-subscription cursor, not by owning
   the queue.
 
@@ -100,9 +100,7 @@ tombstones; physical space is reclaimed only after compaction runs. The reduce c
 deletes behave the same), but the ops semantics must say so: `mq-data` physical size leads
 the watermark.
 
-**Key-ordering rule**: `[time]` as the key suffix — never a monotonic sequence number.
-Time-ordered keys make both skip-to-now and watermark deletion pure prefix semantics; a
-sequence suffix would break time-range deletion.
+**Key-ordering rule**: ~~`[time]` as the key suffix — never a monotonic sequence number.~~ *Superseded (ADR-0041 §3): the suffix is a per-slice SEQUENCE, and the argument reverses — a wall-clock key repeats within one millisecond (the second append overwrites the first, which is data loss, not deduplication) and can step backwards (below a consumed cursor, where it is never read). Compaction is a count/watermark, not a time range.*
 
 **When a dedicated append-only store WOULD be warranted** (neither signal exists today):
 per-partition throughput hitting disk sequential-write limits (~millions of events/s/partition),

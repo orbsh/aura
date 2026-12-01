@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0027-content-addressed-code-delivery.md) (primary) · [中文](0027-content-addressed-code-delivery.zh-CN.md)
 
-**Status:** Accepted (2026-09-25) — 设计裁决；实施未动，见 Consequences
+**Status:** Accepted (2026-09-25) — 已落地（Phase 4.11）：ns 32 的 `CodeBlob`、`BoothDef.code_sha256`、boot 时从 blob 恢复源码，以及远端的 `CodeRef` 臂
 
 ## Context
 

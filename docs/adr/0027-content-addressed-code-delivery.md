@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0027-content-addressed-code-delivery.md) (primary) · [中文](0027-content-addressed-code-delivery.zh-CN.md)
 
-**Status:** Accepted (2026-09-25) — design; implementation pending, see Consequences
+**Status:** Accepted (2026-09-25) — LANDED (Phase 4.11): `CodeBlob` at ns 32, `BoothDef.code_sha256`, boot hydration of the source from the blob, and the remote `CodeRef` arm
 
 ## Context
 

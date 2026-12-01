@@ -613,7 +613,6 @@ def execute(args):
 // on the same data dir reloads the type — definitions survive node
 // restart, execution never re-introspects.
 
-#[cfg(all(feature = "fjall", feature = "steel"))]
 /// In-process "restart": dropping the previous `Engine` releases the fjall
 /// directory ASYNCHRONOUSLY (its driver/evictor/consumer tasks finish on their own
 /// schedule), so the next open retries instead of assuming the lock is gone the
@@ -631,6 +630,7 @@ async fn boot_after_drop(cfg: &aura_config::EngineConfig) -> aura_engine::Engine
     panic!("boot: the store was never released");
 }
 
+#[cfg(all(feature = "fjall", feature = "steel"))]
 #[tokio::test]
 async fn script_booth_definition_survives_restart() {
     // ADR-0025 Plan A: definitions live in the DATA plane's okm instance

@@ -59,6 +59,9 @@ def draw(args): ...
 - `ctx.receives` → 激活注册表（只读，任意相位可读——"我绑了什么"的自省）
 - `ctx.store(op)` → 操作结果（一条存储指令：collection 名 + 操作 + 参数，作用于**本类型声明的 collection**——ADR-0026 §3；存储寻址绑定类型的 ns，跨类型访问不可表达；类型未声明 storage schema 时报错——没有 ctx.store 面）
 - `ctx.schema(arg)` → 本类型持久化的 interface_schema 副本（handler 对自身声明形状的反射）
+- `ctx.self` → 本次激活的身份，`{"booth_type": ..., "key": ...}`；单例的 key 渲染为空串（ADR-0043 §2、ADR-0042——是结构，不是可被 payload 别名的字符串）
+- `ctx.origin` → 这条投递的说话人（队列行里记录的 emitter）；调用方直接寻址的作业**没有**这个名字——缺失表示「没有人」，不是空串
+- `ctx.resource({"op": ..., "kind": ..., "remote": ...})` → 本类型可用的耐久数据面（ADR-0048/0049）：`kind ∈ git | object | archive`，租户来自 `Instance.owner`、脚本不能命名；返回路径或 store 的引用，凭据永不下发
 - `ctx.invoke({"type": ..., "key": ..., "handler": ..., "args": ...})` → 目标摊位的返回值（阻塞等待，走统一调用模型，超时=失败值）
 - `ctx.queue.depth(event)` → 本实例在该事件队列上的积压深度（mq-data 上实时 Count 计数的点读，不扫描——水位线 compaction 的 unfold 同步维护）；队列经持久路由注册表解析（与消费循环同源），本类型无路由的事件=错误值
 - `ctx.queue.skip_to_head(event)` → 把本实例游标推到分区头部，丢弃陈旧积压（泄压阀；游标单调——被跳过的积压不会在下一轮 drain 复活；后续事件照常投递）

@@ -11,8 +11,10 @@ the **Booth instance**. `InstanceId = (booth_type, key)`, where `key` is the
 instance key (session_id, channel_id, order_id, ...). Placement rules:
 
 - **Same key, serial**: all messages for one instance key land in the same
-  instance's queue, consumed one at a time by a single consumer — state
-  consistency comes from queue serialization, not locks
+  queue SLICE (`[event_id][instance_key_id][seq]`), consumed one at a time —
+  state consistency comes from queue serialization, not locks. A slice holds one
+  cursor PER subscriber type: one fact is one row, several types read it at their
+  own pace (fan-out dedup — not "one queue per instance")
 - **Different keys, parallel**: instances with different keys are fully
   independent and never block each other
 - **Wildcard-subscription exception**: an Booth registered via `on_wildcard`
@@ -35,7 +37,7 @@ variable-width (Str) field (okm-dynamic aligned — see event-flow.md §8.1).
 ```rust
 pub struct InstanceId {
     pub booth_type: String,  // type: which kind of Booth
-    pub key: String,         // instance key: which instance of that kind
+    pub key: InstanceKey,    // instance key: Singleton | Named (ADR-0042; not a string)
 }
 ```
 
@@ -106,8 +108,14 @@ An instance's state on disk is a concatenation of fixed-width binary
 segments (the okm key discipline — no textual separators):
 
 ```
-[ns 2B BE][slot 1B][field encodings…][pkey]
+[realm id 4B][0xFF][version] (collection rows) [0x80|ns_hi][ns_lo][slot 2B BE][field encodings…][pkey]
 ```
+
+- **Header and ns prefix**: a row written through a collection carries a
+  `[0xFF][version]` header; the ns prefix's first byte has its high bit set and
+  carries the layout generation (okm ADR-0075 §2), so the ns reads
+  `[0x80|ns_hi][ns_lo]`. A raw-byte scan or migration must cut on this shape —
+  reading the ns as a bare 2-byte value cuts the wrong segment.
 
 - **ns (2 bytes)**: the okm-level table/edge-table number, addressed
   uniformly within the single okm instance (post ADR-0025, booth

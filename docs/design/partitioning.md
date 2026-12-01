@@ -7,7 +7,7 @@
 
 分区的最小单位不是表、不是 realm，而是 **摊位实例**。`InstanceId = (booth_type, key)`，其中 `key` 就是 instance key（如 session_id、channel_id、order_id）。归属规则：
 
-- **同 key 串行**：同一 instance key 的所有消息进同一个实例的 queue，单消费者逐条处理——状态一致性不靠锁，靠队列串行
+- **同 key 串行**：同一 instance key 的所有消息落同一个队列切片（`[event_id][instance_key_id][seq]`），由该切片上的处理器逐条消费——状态一致性不靠锁，靠队列串行。切片按**订阅类型**各持一个游标：一份事实只落一行，几个类型同时订阅就各读各的（扇出去重，不是「一个实例一个队列」）
 - **异 key 并行**：不同 key 的实例完全独立，互不阻塞
 - **通配订阅例外**：`on_wildcard` 的摊位绑定单例实例（variant，非哨兵字符串），不参与分区（监听全局事件的观察者天然无状态分片意义）
 
@@ -22,7 +22,7 @@ payload 字段（`Field`，取不到 = 畸形事件落 dead ring，无兜底实�
 ```rust
 pub struct InstanceId {
     pub booth_type: String,  // 类型：哪一种 Booth
-    pub key: String,         // instance key：这一种里的哪一个实例
+    pub key: InstanceKey,    // instance key：Singleton | Named（ADR-0042；不是字符串）
 }
 ```
 
@@ -58,8 +58,10 @@ BoothType "cart"                ← 蓝图：状态 schema + handler + 订阅声
 一个实例的状态落盘为定宽二进制段拼接（okm 键纪律，无文本分隔符）：
 
 ```
-[ns 2B BE][slot 1B][字段编码…][pkey]
+[realm id 4B][0xFF][version]（collection 行）[0x80|ns_hi][ns_lo][slot 2B BE][字段编码…][pkey]
 ```
+
+- **表头与 ns 前缀**：走 collection 的行带 `[0xFF][version]` 头；ns 前缀首字节高位置 1 并携带布局代次（okm ADR-0075 §2），所以 ns 读作 `[0x80|ns_hi][ns_lo]`。按原始字节写扫描/迁移时必须按这个形状切——把 ns 当 2 字节裸值读会切错段。
 
 - **ns（2 字节）**：okm 层的表/边表编号，单一 okm 实例内统一编址（ADR-0025 后 booth 定义与数据同实例：BoothDef ns 31 与 mq/state 并列）
 - **slot（1 字节）**：实例内访问方法判别（0 = 主条目），同一张表的全部索引条目共享 ns 段

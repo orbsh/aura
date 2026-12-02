@@ -613,6 +613,7 @@ def execute(args):
 // on the same data dir reloads the type — definitions survive node
 // restart, execution never re-introspects.
 
+#[cfg(all(feature = "fjall", feature = "steel"))]
 /// In-process "restart": dropping the previous `Engine` releases the fjall
 /// directory ASYNCHRONOUSLY (its driver/evictor/consumer tasks finish on their own
 /// schedule), so the next open retries instead of assuming the lock is gone the

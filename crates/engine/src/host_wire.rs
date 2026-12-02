@@ -158,6 +158,47 @@ pub async fn resolve_host_call(
                 .cancel(aura_realm::timer::TimerId(*timer_id));
             Ok(serde_json::Value::Null)
         }
+        // The queue valves (ADR-0038 §1): the same two mq calls the script face makes,
+        // with the same rule — a route that does not bind THIS instance is answered as
+        // "no route of '<type>' binds '<event>'", never as a zero depth.
+        HostOp::QueueDepth { event } => {
+            let realm = realm.lock().await;
+            let part = aura_realm::mq::bound_instance_key(
+                &realm.mq,
+                &instance.booth_type,
+                &instance.key,
+                event,
+            )
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "ctx.queue.depth: no route of '{}' binds '{event}'",
+                    instance.booth_type
+                )
+            })?;
+            aura_realm::mq::depth(&realm.mq, event, &part)
+                .map(serde_json::Value::from)
+                .map_err(|e| e.to_string())
+        }
+        HostOp::QueueSkipToHead { event } => {
+            let realm = realm.lock().await;
+            let part = aura_realm::mq::bound_instance_key(
+                &realm.mq,
+                &instance.booth_type,
+                &instance.key,
+                event,
+            )
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "ctx.queue.skip_to_head: no route of '{}' binds '{event}'",
+                    instance.booth_type
+                )
+            })?;
+            aura_realm::mq::skip_to_head(&realm.mq, event, &part, &instance.booth_type)
+                .map(|_| serde_json::Value::Null)
+                .map_err(|e| e.to_string())
+        }
     }
 }
 

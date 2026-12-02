@@ -35,7 +35,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] Phase 4.14 — The exec carrier: out-of-process booths — ADR-0035
   - [x] The host-op surface over the wire, arm one — 2026-12-01: `timer.register` / `timer.cancel` (`HostOp::TimerRegister`/`TimerCancel`, gateway arms against the SAME wheel the script face uses — `at_ms` a delay, `durable` choosing the ns-27 row, cancel idempotent). The runtime's op table (`timer.register`, `timer.cancel`) was already named on both script faces; nothing carried it until now
   - [x] The round-trip contract test for those two variants — 2026-12-01, `effector/crates/protocol/tests/contract.rs::a_timer_ask_is_a_delay_and_a_tier` (wire shape `timer_register` / `timer_cancel`, the delay-not-timestamp rule, and cancel carrying the id alone because it is idempotent)
-  - [ ] `queue.depth` / `queue.skip_to_head` over the wire (`mq` Count point read + cursor advance)
+  - [x] `queue.depth` / `queue.skip_to_head` over the wire — 2026-12-01: `HostOp::QueueDepth`/`QueueSkipToHead` (the event name alone; the frame's instance scopes the valve), gateway resolving through `mq::bound_instance_key` so a route binding another instance answers "no route", never zero. Contract test `a_queue_valve_names_one_event_and_nothing_else`
   - [ ] `schema` over the wire (the registered `interface_schema`)
   - [ ] `resource` over the wire (Grant, ADR-0049)
   - [ ] gravity's `wake` loop is UNCOMPILED: `cargo check -p gravity-booth` stops in krystallizer's `mem-core` (`okm_core::Clusters` unresolved, `replace_fragment_into` absent), which is that repo's uncommitted okm adapt — not this change. Run `cargo test -p gravity-booth --test turn_booth a_wake_folds` once it lands

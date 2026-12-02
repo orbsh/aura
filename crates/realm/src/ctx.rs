@@ -500,21 +500,13 @@ impl Realm {
                         // queue for it, so its valve answers "no route of
                         // '<type>' binds '<event>'" — the subscription truth,
                         // not a silent no-op.
-                        let part =
-                            crate::mq::bound_instance_key(&store, &booth_type, &booth_key, event)?
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!(
-                                        "ctx.{name}: no route of '{booth_type}' binds '{event}'"
-                                    )
-                                })?;
-                        if skip {
-                            crate::mq::skip_to_head(&store, event, &part, &booth_type)?;
-                            Ok(serde_json::Value::Null)
-                        } else {
-                            Ok(serde_json::Value::from(crate::mq::depth(
-                                &store, event, &part,
-                            )?))
-                        }
+                        crate::mq::valve(&store, &booth_type, &booth_key, event, skip)?.ok_or_else(
+                            || {
+                                anyhow::anyhow!(
+                                    "ctx.{name}: no route of '{booth_type}' binds '{event}'"
+                                )
+                            },
+                        )
                     }) as HostFn,
                 );
             }

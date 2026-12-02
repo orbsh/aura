@@ -161,44 +161,8 @@ pub async fn resolve_host_call(
         // The queue valves (ADR-0038 §1): the same two mq calls the script face makes,
         // with the same rule — a route that does not bind THIS instance is answered as
         // "no route of '<type>' binds '<event>'", never as a zero depth.
-        HostOp::QueueDepth { event } => {
-            let realm = realm.lock().await;
-            let part = aura_realm::mq::bound_instance_key(
-                &realm.mq,
-                &instance.booth_type,
-                &instance.key,
-                event,
-            )
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                format!(
-                    "ctx.queue.depth: no route of '{}' binds '{event}'",
-                    instance.booth_type
-                )
-            })?;
-            aura_realm::mq::depth(&realm.mq, event, &part)
-                .map(serde_json::Value::from)
-                .map_err(|e| e.to_string())
-        }
-        HostOp::QueueSkipToHead { event } => {
-            let realm = realm.lock().await;
-            let part = aura_realm::mq::bound_instance_key(
-                &realm.mq,
-                &instance.booth_type,
-                &instance.key,
-                event,
-            )
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                format!(
-                    "ctx.queue.skip_to_head: no route of '{}' binds '{event}'",
-                    instance.booth_type
-                )
-            })?;
-            aura_realm::mq::skip_to_head(&realm.mq, event, &part, &instance.booth_type)
-                .map(|_| serde_json::Value::Null)
-                .map_err(|e| e.to_string())
-        }
+        HostOp::QueueDepth { event } => queue_valve(realm, instance, event, false).await,
+        HostOp::QueueSkipToHead { event } => queue_valve(realm, instance, event, true).await,
         // The persisted schema copy the script face also answers with (`ctx.schema()`):
         // the UPLOADED version, never a re-introspection — a remote booth must see the
         // same contract a resident one sees.
@@ -239,4 +203,24 @@ async fn wait_iterate(
         },
         CallSlot::Cold { .. } => Err("iterate is hot-tier only (ADR-0034 §5)".into()),
     }
+}
+
+/// The queue valve over the wire: the same `mq::valve` the script face calls. Both
+/// faces share the RULE; only the sentence naming the verb lives here.
+async fn queue_valve(
+    realm: &SharedRealm,
+    instance: &InstanceId,
+    event: &str,
+    skip: bool,
+) -> Result<serde_json::Value, String> {
+    let realm = realm.lock().await;
+    aura_realm::mq::valve(&realm.mq, &instance.booth_type, &instance.key, event, skip)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "ctx.queue.{}: no route of '{}' binds '{event}'",
+                if skip { "skip_to_head" } else { "depth" },
+                instance.booth_type
+            )
+        })
 }

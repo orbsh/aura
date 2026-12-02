@@ -815,6 +815,34 @@ pub fn backlog(
 /// One point read of the live `Count` reduce — the zero-scan operational
 /// surface the skip-to-head decision reads. Absent group (no rows ever,
 /// or everything compacted away with the count at its zero state) is 0.
+/// The two queue-valve verbs in one place (ADR-0038 §1): resolve the route bound to
+/// THIS instance, then answer the backlog depth or advance the cursor. `Ok(None)` means
+/// no route of the type binds the event for this instance — the caller words that
+/// failure (the script face and the wire face say the same sentence, so the sentence
+/// stays at the callers and the RULE stays here, once).
+pub fn valve(
+    store: &MqStore,
+    booth_type: &str,
+    // The ADDRESS key (`aura_booth::InstanceKey`), not this module's id wrapper:
+    // `bound_instance_key` resolves address → id, and the id is an internal detail.
+    booth_key: &aura_booth::InstanceKey,
+    event: &str,
+    skip: bool,
+) -> anyhow::Result<Option<serde_json::Value>> {
+    // The two callees take `&String` for the type name (they came up before `&str`
+    // was the house style); owning it once here keeps the signature honest.
+    let booth_type = booth_type.to_string();
+    let Some(part) = bound_instance_key(store, &booth_type, booth_key, event)? else {
+        return Ok(None);
+    };
+    if skip {
+        skip_to_head(store, event, &part, &booth_type)?;
+        Ok(Some(serde_json::Value::Null))
+    } else {
+        Ok(Some(serde_json::Value::from(depth(store, event, &part)?)))
+    }
+}
+
 pub fn depth(store: &MqStore, event: &str, part: &InstanceKey) -> anyhow::Result<u64> {
     let Some(event_id) = event_id_of(store, event)? else {
         return Ok(0);

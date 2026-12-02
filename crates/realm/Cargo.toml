@@ -6,8 +6,8 @@ license.workspace = true
 
 [dependencies]
 aura-booth = { path = "../booth" }
-effector-runtime = { path = "../../../effector/crates/runtime" }
-effector-protocol = { path = "../../../effector/crates/protocol" }
+effector-runtime = { git = "https://github.com/orbsh/effector", branch = "main" }
+effector-protocol = { git = "https://github.com/orbsh/effector", branch = "main" }
 okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }
 okm-value = { git = "https://github.com/orbsh/okm", branch = "main" }
 okm-wire = { git = "https://github.com/orbsh/okm", branch = "main" }

@@ -2,7 +2,7 @@
 
 > **语言：** [English](0056-the-door-a-booth-may-knock-on.md)（主） · [中文](0056-the-door-a-booth-may-knock-on.zh-CN.md)
 
-**状态：** 提议（2026-12-02）。在恰好一处放宽 ADR-0051 的边界 (c)；依赖 effector ADR-0005（job 信封）与 gravity ADR-0019（谁提交）。
+**状态：** 已采纳（2026-12-02；已落地，见「已落地」节）。在恰好一处放宽 ADR-0051 的边界 (c)；依赖 effector ADR-0005（job 信封）与 gravity ADR-0019（谁提交）。
 **日期：** 2026-12-02
 
 ## 背景
@@ -49,13 +49,21 @@ ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
 - **一处放宽、一条记录。** ADR-0051 的边界保持形状；这是被点名的例外，连带着让它成为例外而不是窟窿的规则。
 - **job 成为摊位工作可见的单位。** `JobOutcome` 就是一次轮次的审计要读的东西，比摊位内存里的 fold 更好的记录。
 
+## 已落地（2026-12-02）
+
+- `dispatch::Door` —— `Weak<RealmSet>` 加 `Arc<dyn Registrar>`，`run(&Job) -> Result<JobOutcome>` 阻塞在 `Dispatch::run_attached` 上。set 用弱引用，因为 realm 就活在她来自的那个 set 里，强句柄会成环。
+- `Realm.door: Option<Arc<Door>>` —— 由 `Engine::start` 装在摊位实际所在的那个 realm 上，别处不装。`Dispatch` 造出来的 realm 构造时就是 `None`，所以"job 的 realm 没有门"是一条性质，不是一个检查。
+- `engine::Declaring` —— 门持有的那个注册者：引擎的注册路径（`register_decl`）减去引擎本身。`register_decl` 不读 `Engine` 的任何字段，这正是环不闭合的原因。
+- 这个键：`host_bridge_for` 多一个 `door: Option<&Arc<Door>>` 参数，无条件插入 `dispatch` —— 在 job 的 realm 里也在，只是按名拒绝。`booth` 由 `ctx.self_id` 覆盖，绝不取自参数。
+- `JobOutcome::to_json` —— 加它是因为这个结果**根本过不了 JSON 边界**：`RealmId::Ephemeral(u128)` 超出 JSON 的数字宽度，于是桥说 id 自己的渲染（`ephemeral:0197…`），与日志行里那句相同。
+
 ## 测试
 
 ```
-cargo test -p aura-realm --test dispatch_door
+cargo test -p aura-engine --test dispatch_door
 ```
 
-三种情形：脚本摊位到达这个键，拿到的结果的 `booth` 就是它自己的实例；job 的 realm 被按名拒绝这个键；job 命名未声明的类型时，在任何 op 跑之前就被拒。
+四种情形：steel 摊位到达这个键，拿到的结果的 `booth` 是它自己的实例、realm 已经不在了；同一个摊位在 `Dispatch` 造的 realm 里被拒，报文是 "this realm was minted for a job and cannot dispatch"；引擎照旧从自己那道门注册；job 的 op 清单不带任何边信息。
 
 ## 相关记录
 

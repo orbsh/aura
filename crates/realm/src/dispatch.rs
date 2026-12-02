@@ -79,6 +79,7 @@
 //! realm cannot grant is refused before the op runs.
 
 use crate::realm_set::{NamedRealm, RealmSet};
+use std::sync::{Arc, Weak};
 use crate::{Realm, RealmId, SharedRealm};
 use aura_booth::call::Waited;
 use aura_booth::{Body, BoothType, InstanceId, InstanceKey, ReceiveDecl};
@@ -355,6 +356,24 @@ pub struct JobOutcome {
 }
 
 impl JobOutcome {
+    /// The outcome as a JSON value — what a bridge answer carries.
+    ///
+    /// Written by hand for one field: `realm` is a `RealmId::Ephemeral(u128)`,
+    /// and JSON has no number that wide. Every other serialization of this
+    /// outcome is Rust-side; the one that crosses to a program uses the id's own
+    /// rendering (`ephemeral:0197…`), which is what a log line already says.
+    pub fn to_json(&self) -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::json!({
+            "job": self.job,
+            "booth": self.booth,
+            "realm": self.realm.to_string(),
+            "placement": self.placement,
+            "nodes": self.nodes,
+            "ops": self.ops,
+            "destroyed": self.destroyed,
+        }))
+    }
+
     /// Every op that ran and answered.
     pub fn succeeded(&self) -> bool {
         self.ops.iter().all(OpOutcome::succeeded)
@@ -590,6 +609,42 @@ pub fn decls_of(job: &Job) -> Result<Vec<BoothDecl>, DispatchError> {
             receives: Vec::new(),
         })
         .collect())
+}
+
+/// The bridge side of the job door (ADR-0056): the handle a booth's
+/// `ctx.dispatch` holds.
+///
+/// It holds a WEAK set reference on purpose: a realm lives inside the set it
+/// came from, so a strong handle here would be a cycle and no realm would ever
+/// be freed. The registrar is a small standalone object, not the engine — the
+/// engine owns the set, and a doorway that pointed back at it would close the
+/// same loop from the other side.
+pub struct Door {
+    set: Weak<RealmSet>,
+    registrar: Arc<dyn Registrar>,
+}
+
+impl Door {
+    pub fn new(set: &Arc<RealmSet>, registrar: Arc<dyn Registrar>) -> Self {
+        Self {
+            set: Arc::downgrade(set),
+            registrar,
+        }
+    }
+
+    /// Run one job from a bridge call. BLOCKS — the bridge functions are
+    /// synchronous and the carriers run their programs on blocking threads, so
+    /// this parks that thread for the job's duration (ADR-0056 §4).
+    pub fn run(&self, job: &Job) -> anyhow::Result<JobOutcome> {
+        let set = self.set.upgrade().ok_or_else(|| {
+            anyhow::anyhow!("the realm set this realm came from is gone")
+        })?;
+        tokio::runtime::Handle::current().block_on(async {
+            Dispatch::new(&set, self.registrar.as_ref())
+                .run_attached(job)
+                .await
+        })
+    }
 }
 
 /// The realm side of a job (ADR-0051): mint, register, run, destroy.

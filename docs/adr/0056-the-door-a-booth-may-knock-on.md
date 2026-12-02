@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0056-the-door-a-booth-may-knock-on.md) (primary) · [中文](0056-the-door-a-booth-may-knock-on.zh-CN.md)
 
-**Status:** Proposed (2026-12-02). Widens ADR-0051's boundary (c) in exactly one place; depends on effector ADR-0005 (the job envelope) and gravity ADR-0019 (who submits).
+**Status:** Accepted (2026-12-02; landed — see §Landed). Widens ADR-0051's boundary (c) in exactly one place; depends on effector ADR-0005 (the job envelope) and gravity ADR-0019 (who submits).
 **Date:** 2026-12-02
 
 ## Context
@@ -49,13 +49,21 @@ The bridge functions are synchronous (`Fn(Value) -> Result<Value>`), and the doo
 - **One record for one widening.** ADR-0051's boundary keeps its shape; this is the named exception, with the rules that make it an exception and not a hole.
 - **The job is now the unit a booth's work is visible in.** `JobOutcome` is what a turn's audit reads, which is a better record than a fold in a booth's memory.
 
+## Landed (2026-12-02)
+
+- `dispatch::Door` — `Weak<RealmSet>` plus `Arc<dyn Registrar>`, `run(&Job) -> Result<JobOutcome>` blocking on `Dispatch::run_attached`. The set reference is weak because a realm lives in the set it came from, and a strong handle would be a cycle.
+- `Realm.door: Option<Arc<Door>>` — installed by `Engine::start` on the realm a booth lives in, and nowhere else. `Dispatch`-minted realms are built with `None`, so "a job's realm has no door" is a property, not a check.
+- `engine::Declaring` — the registrar a door holds: the engine's registration path (`register_decl`) with none of the engine. `register_decl` reads no field of `Engine`, which is exactly why the loop does not close.
+- The key: `host_bridge_for` gains `door: Option<&Arc<Door>>` and inserts `dispatch` unconditionally — present in a job's realm too, where it refuses by name. The `booth` field is overwritten from `ctx.self_id`, never taken from the argument.
+- `JobOutcome::to_json` — added because the outcome could not cross a JSON boundary at all: `RealmId::Ephemeral(u128)` exceeds what JSON can hold, so the bridge speaks the id's own rendering (`ephemeral:0197…`), the same string a log line carries.
+
 ## Tests
 
 ```
-cargo test -p aura-realm --test dispatch_door
+cargo test -p aura-engine --test dispatch_door
 ```
 
-Three cases: a script booth reaches the key and gets an outcome whose `booth` is its own instance; a job's realm is refused the key by name; a job naming an undeclared type is refused before any op runs.
+Four cases: a steel booth reaches the key and gets an outcome whose `booth` is its own instance and whose realm is gone; the same booth inside a realm `Dispatch` minted is refused with "this realm was minted for a job and cannot dispatch"; the engine still registers through its own door; and the job's op list carries no edge information.
 
 ## Related records
 

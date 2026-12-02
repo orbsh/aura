@@ -53,6 +53,16 @@ impl Engine {
         // Boot reload (Phase 4.5b): persisted script booths re-register from
         // the meta store — definitions outlive the process.
         let engine = Self { realm, realm_set };
+        // The job door (ADR-0056): this realm's booths may hand it a job. It is
+        // installed HERE, on the realm a booth lives in, and nowhere else — the
+        // realms `Dispatch` mints for a job are built without one.
+        {
+            let door = std::sync::Arc::new(aura_realm::dispatch::Door::new(
+                &engine.realm_set,
+                std::sync::Arc::new(Declaring),
+            ));
+            engine.realm.lock().await.set_door(door);
+        }
         // Boot reload (ADR-0025 Plan A): definitions live in the DATA
         // plane's okm instance (booth_defs beside mq/state) — which is
         // `main`'s own slice of the keyspace (ADR-0050): the plan's rows are
@@ -219,6 +229,18 @@ impl Engine {
     /// script's answer is a courtesy read from it.
     pub async fn register_into_with(
         &self,
+        realm: &aura_realm::SharedRealm,
+        booth: BoothType,
+        declared: Option<serde_json::Value>,
+    ) -> anyhow::Result<()> {
+        Self::register_decl(realm, booth, declared).await
+    }
+
+    /// The registration path with none of the engine: what a dispatched job's
+    /// declarations go through (ADR-0056). It reads no field of `Engine`, which
+    /// is why the registrar a realm holds can be a value of its own instead of
+    /// the engine — a doorway back to the engine would close a reference cycle.
+    pub async fn register_decl(
         realm: &aura_realm::SharedRealm,
         mut booth: BoothType,
         declared: Option<serde_json::Value>,
@@ -529,6 +551,28 @@ impl Engine {
 
 /// Dispatch's registration capability, held by the ENGINE (ADR-0051 §1/§2).
 ///
+/// The registrar a realm's job door holds (ADR-0056): the engine's registration
+/// path with none of the engine.
+///
+/// It is deliberately a value of its own rather than `Engine`. The engine owns
+/// the realm set, a realm lives in that set, and a realm holding a door that
+/// held the engine would be a reference cycle: nothing would ever be freed. This
+/// type reads no field of `Engine`, so the loop does not close.
+pub struct Declaring;
+
+impl aura_realm::dispatch::Registrar for Declaring {
+    fn register<'a>(
+        &'a self,
+        realm: &'a SharedRealm,
+        decl: &'a aura_realm::dispatch::BoothDecl,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            Engine::register_decl(realm, decl.booth_type(), decl.storage.clone()).await
+        })
+    }
+}
+
 /// One impl, no new work: `register_into_with` IS the registration path, and the
 /// declaration's own schema rides it. The boxing is the trait's (`dyn Registrar`),
 /// not a second code path.

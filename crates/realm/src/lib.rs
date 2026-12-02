@@ -149,6 +149,10 @@ pub struct Realm {
     /// to, and a realm handed an outbound channel by anyone but dispatch would
     /// be able to speak to a booth it does not belong to.
     pub frames_out: Option<crate::frame_path::FramesOut>,
+    /// The job door this realm's booths may knock on (ADR-0056). `None` in a
+    /// realm minted for a job: a temporary realm cannot mint another, and the
+    /// absent key is what says so.
+    pub door: Option<Arc<crate::dispatch::Door>>,
 }
 
 pub(crate) async fn dispatch_call(

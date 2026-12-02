@@ -71,6 +71,13 @@ impl Realm {
     ///
     /// Production realms come from `RealmSet::open` and
     /// `RealmSet::create_ephemeral`.
+    /// Install the job door (ADR-0056). The entry point calls this on the realm
+    /// a booth actually lives in; a realm minted for a job keeps `None`, which is
+    /// what makes "a job's realm cannot dispatch" a property rather than a check.
+    pub fn set_door(&mut self, door: std::sync::Arc<crate::dispatch::Door>) {
+        self.door = Some(door);
+    }
+
     pub fn with_mq(id: crate::RealmId, mq_store: mq::MqStore) -> anyhow::Result<Self> {
         match id.storage_prefix() {
             Some(prefix) => {
@@ -123,6 +130,10 @@ impl Realm {
             // A realm is born with no way out. Dispatch is the only thing that installs one, and
             // it does so on the realm it just minted for a job (ADR-0051 §4).
             frames_out: None,
+            // And with no door (ADR-0056): the entry point installs it on the
+            // realm a booth actually lives in. A realm minted for a job keeps
+            // `None` — that is the rule, not an omission.
+            door: None,
             // The registry's schemas are compile-time constants, so a failure here is a bug in
             // this crate, not a condition to report — the same shape `json_response` uses for its
             // own infallible encode. (`unwrap_in_result` joins `expect_used` in the allow: this
@@ -504,6 +515,10 @@ impl Realm {
         let effectors_base_url = realm.code_base_url.clone();
         let realm_timers = realm.timers.clone();
         let realm_stops = realm.stops.clone();
+        // The job door (ADR-0056) as of THIS activation: cloned out of the guard so
+        // the bridge holds the handle and not the realm — the guard is dropped below,
+        // and a program's blocking call must not keep it alive.
+        let door = realm.door.clone();
         // How long the CALLER is willing to wait, from its call spec. The dispatch reads the same
         // number for one reason: the plane must stop the NODE at the moment it stops waiting. An
         // expiry that only abandoned the result left the node moving bytes nobody would ever read —
@@ -732,7 +747,14 @@ impl Realm {
                     // plan carries its ns; the raw engine handle rides
                     // the mq clone the ctx already holds.
                     let wasm_raw = realm_plan.as_ref().map(|p| (p.ns, realm_mq.clone()));
-                    let fns = Self::host_bridge_for(&ctx, wasm_raw, &realm_mq, &realm_timers, &realm_stops);
+                    let fns = Self::host_bridge_for(
+                        &ctx,
+                        wasm_raw,
+                        &realm_mq,
+                        &realm_timers,
+                        &realm_stops,
+                        door.as_ref(),
+                    );
                     // Python injection slot (ADR-0037 4.16a): the byte
                     // face rides the SAME realm-mq handle the ctx
                     // executor uses — `ns_raw` is the wasm plane
@@ -994,7 +1016,14 @@ impl Realm {
     ) -> Option<effector_runtime::carrier::HostBridge> {
         let realm_plan = self.plan_of(&id.booth_type).cloned();
         let wasm_raw = realm_plan.as_ref().map(|p| (p.ns, self.mq.clone()));
-        let fns = Self::host_bridge_for(ctx, wasm_raw, &self.mq, &self.timers, &self.stops);
+        let fns = Self::host_bridge_for(
+            ctx,
+            wasm_raw,
+            &self.mq,
+            &self.timers,
+            &self.stops,
+            self.door.as_ref(),
+        );
         // Same seam, same rule as the per-job arm: the store's error crosses
         // the byte face as its text, so the hook call itself carries it.
         let storage = realm_plan.as_ref().map(|plan| {

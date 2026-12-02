@@ -193,6 +193,10 @@ impl Realm {
         // answer without a realm deref — the same discipline as the timer
         // handle, and for the same reason (this runs inside a busy activation).
         stops: &crate::stop::Stops,
+        // The job door (ADR-0056): installed on a realm a booth lives in, absent
+        // on one minted for a job. The key is present either way — a program that
+        // writes `dispatch` in a job's realm gets the refusal, not "no method".
+        door: Option<&std::sync::Arc<crate::dispatch::Door>>,
     ) -> std::collections::BTreeMap<String, effector_runtime::carrier::HostFn> {
         use effector_runtime::carrier::HostFn;
 
@@ -222,6 +226,44 @@ impl Realm {
                 "origin".into(),
                 Arc::new(move |_arg: serde_json::Value| {
                     Ok(serde_json::Value::String(who.clone()))
+                }) as HostFn,
+            );
+        }
+        // ctx.dispatch (ADR-0056): a booth hands the realm a job and is told
+        // what happened. The argument is the envelope itself; the answer is the
+        // outcome. The bridge is synchronous, so this parks the caller's
+        // blocking thread for the job's duration — the same shape `invoke` has.
+        {
+            let door = door.cloned();
+            let me = ctx.self_id.clone();
+            fns.insert(
+                "dispatch".into(),
+                Arc::new(move |arg: serde_json::Value| {
+                    let door = door.as_ref().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "this realm was minted for a job and cannot dispatch"
+                        )
+                    })?;
+                    let mut job = arg.as_object().cloned().ok_or_else(|| {
+                        anyhow::anyhow!("ctx.dispatch expects a job object")
+                    })?;
+                    // The submitting booth is the DOOR's to fill (ADR-0056 §1): a
+                    // caller does not name whose state the results become.
+                    job.insert(
+                        "booth".into(),
+                        serde_json::Value::String(format!(
+                            "{}/{}",
+                            me.booth_type,
+                            me.key.render()
+                        )),
+                    );
+                    let job: effector_protocol::Job =
+                        serde_json::from_value(serde_json::Value::Object(job))
+                            .map_err(|e| anyhow::anyhow!("ctx.dispatch: {e}"))?;
+                    let outcome = door
+                        .run(&job)
+                        .map_err(|e| anyhow::anyhow!("ctx.dispatch: {e:#}"))?;
+                    outcome.to_json()
                 }) as HostFn,
             );
         }

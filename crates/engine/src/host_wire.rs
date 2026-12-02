@@ -163,6 +163,31 @@ pub async fn resolve_host_call(
         // "no route of '<type>' binds '<event>'", never as a zero depth.
         HostOp::QueueDepth { event } => queue_valve(realm, instance, event, false).await,
         HostOp::QueueSkipToHead { event } => queue_valve(realm, instance, event, true).await,
+        // `ctx.resource` where the venue is NOT the node: the plane mints and the node moves
+        // (`resource_bridge` is the other half — it does both because it is the venue's own
+        // node). A resource is minted for the turn's own account, so an activation with no
+        // owner is a refusal, not a default: materialising for "somebody" would be minting a
+        // grant nobody asked for.
+        HostOp::ResourceMaterial { kind, write } => {
+            let realm = realm.lock().await;
+            let tenant = realm
+                .owner_of(instance)
+                .ok_or_else(|| {
+                    "ctx.resource: this activation runs for no account, and a resource is \
+                     minted for the turn's own account — the plane refuses to guess whose \
+                     slice this is"
+                        .to_string()
+                })?;
+            let material = realm
+                .resources
+                .material(&tenant, kind.as_str(), *write)
+                .map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({
+                "base": material.base,
+                "credential": material.credential,
+                "mode": aura_realm::resource_bridge::mode_text(material.mode),
+            }))
+        }
         // The persisted schema copy the script face also answers with (`ctx.schema()`):
         // the UPLOADED version, never a re-introspection — a remote booth must see the
         // same contract a resident one sees.

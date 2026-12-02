@@ -89,7 +89,7 @@ pub fn ask(
     resource::sync(&spec, &reach, &op.remote, mount, &root, cancel).map_err(|e| e.to_string())
 }
 
-fn mode_text(mode: Mode) -> &'static str {
+pub fn mode_text(mode: Mode) -> &'static str {
     mode.as_str()
 }
 

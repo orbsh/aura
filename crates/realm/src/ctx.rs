@@ -147,7 +147,10 @@ impl Realm {
 
     /// Whose account an instance runs for — the entrance records it once (ADR-0048), and it is read
     /// here so a resource is minted for the turn's own slice rather than a plausible guess.
-    pub(crate) fn owner_of(&self, id: &InstanceId) -> Option<String> {
+    /// The account a live instance runs for (ADR-0048: it arrives with the turn's envelope and
+    /// is never re-derived from an id's shape). `pub` because the WIRE face mints resources for
+    /// the same slice, and an activation with no owner is a refusal on both faces.
+    pub fn owner_of(&self, id: &InstanceId) -> Option<String> {
         self.instances
             .get(&(id.booth_type.clone(), id.key.clone()))
             .and_then(|i| i.owner.clone())

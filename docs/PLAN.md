@@ -34,7 +34,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] Phase 4.13 — Routing's final form: an instance key through okm's access methods — ADR-0042
 - [x] Phase 4.14 — The exec carrier: out-of-process booths — ADR-0035
   - [x] The host-op surface over the wire, arm one — 2026-12-01: `timer.register` / `timer.cancel` (`HostOp::TimerRegister`/`TimerCancel`, gateway arms against the SAME wheel the script face uses — `at_ms` a delay, `durable` choosing the ns-27 row, cancel idempotent). The runtime's op table (`timer.register`, `timer.cancel`) was already named on both script faces; nothing carried it until now
-  - [ ] The round-trip contract test for those two variants (`effector/crates/protocol/tests/contract.rs`) — the arm landed without it
+  - [x] The round-trip contract test for those two variants — 2026-12-01, `effector/crates/protocol/tests/contract.rs::a_timer_ask_is_a_delay_and_a_tier` (wire shape `timer_register` / `timer_cancel`, the delay-not-timestamp rule, and cancel carrying the id alone because it is idempotent)
   - [ ] `queue.depth` / `queue.skip_to_head` over the wire (`mq` Count point read + cursor advance)
   - [ ] `schema` over the wire (the registered `interface_schema`)
   - [ ] `resource` over the wire (Grant, ADR-0049)

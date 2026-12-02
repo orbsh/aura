@@ -143,7 +143,9 @@ impl Realm {
         self.id.persisted().is_none()
     }
 
-    pub(crate) async fn instance(
+    /// Make sure an instance exists (the call and event paths ask for one by address). `pub` for
+    /// the wire face, which must create the instance a host call is scoped to before it can answer.
+    pub async fn instance(
         &mut self,
         self_arc: SharedRealm,
         id: &InstanceId,
@@ -449,13 +451,13 @@ impl Realm {
             .get_mut(&(id.booth_type.clone(), id.key.clone()))
         {
             i.last_activity = Instant::now();
-            // Who this activation is FOR is a fact the envelope already carries (the sender the
-            // plane authenticated). Recorded here, once, so no later layer has to infer it from an
-            // instance key's shape — that inference was a fact about ADR-0018 living outside its
-            // home, and it broke the moment a mount instance carried the call instead of a turn.
-            if let Some(user) = job.args.pointer("/sender/user").and_then(|v| v.as_str()) {
-                i.owner = Some(user.to_string());
-            }
+        }
+        // Who this activation is FOR is a fact the envelope already carries (the sender the plane
+        // authenticated). Recorded here, once, so no later layer has to infer it from an instance
+        // key's shape — that inference was a fact about ADR-0018 living outside its home, and it
+        // broke the moment a mount instance carried the call instead of a turn.
+        if let Some(user) = job.args.pointer("/sender/user").and_then(|v| v.as_str()) {
+            realm.claim(id, user);
         }
         // ADR-0016 revised: the instance's pending idle-reclaim entry is
         // void the moment work arrives (work CANCELLED it — idempotent

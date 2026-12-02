@@ -37,28 +37,22 @@ for name in needs.iter().map(|n| &n.op) {
 
 闭包的实参是程序写了 `args` 端口时的那个值，否则是 `{}`——与 score 载体的规则一致（effector ADR-0007 §3），两半不需要第三套约定。
 
-### 2. 查不查是 Job 的选择
+### 2. 检查属于门，不属于一个开关
 
-```rust
-pub struct Job {
-    // … id, booth, scope, ops, resources, placement, attachments
-    /// realm 建起来之前，把程序要的每个名字解析成地址；有一个解析不出来就拒掉这个 job。
-    #[serde(default)]
-    pub check_tools: bool,
-}
-```
+没有 `check_tools` 这个字段，也没有逐 job 的开关。realm 只在一个地方检查一次：job 进门时。`Dispatch::run` 在 realm 存在之前预检整个信封——声明、op 目标、`needs`、placement（ADR-0056 §2）。job 的缺陷因此不花代价、留不下半个 run，组织方也关不掉这个检查。
 
-- **`check_tools: false`**（默认，也是 score 自己的立场）：什么都不提前验。没有地址的名字在那一步发火时被发现，失败点名节点、行号与名字——和 score 本地那句"this run binds nothing under that name"是同一句。
-- **`check_tools: true`**：dispatch 走一遍 `score::needs(&graph)` 逐个解析。解析不出来的，在任何 realm 存在之前就拒掉整个 job，并列出那一步。这是平台对"不是它自己组织的活"想要的双保险。
-- **两种都一样**：解析出来的地址后来错了（调用时 booth 不在），在调用处失败，带 realm 的错误，不静默。
+**不**提前查的是程序的内部：图里写的名字有没有地址。那仍是 score 的立场——没有方法的名字在发火处失败，用表的话，点名节点与行号。两个检查问的是不同的问题，谁也不可选：
 
-谁设：组织方。k10r 与 gravity 拿着工具表写图，本来就知道；手工拼的 job、或工具表来源不可信的那种，设 `check_tools: true`。
+- **job** 由门检查（调用一个没人注册的摊位、一条没人做过的声明）；
+- **程序**在发火时由它拿到的那张表检查（没有层回答的步骤）。
+
+一个解析出地址、但调用时地址错了的名字，在调用处失败，带 realm 的错误——不静默，也不是预检猜出来的。
 
 ### 3. realm 不做什么
 
 - **不收接口清单。** 签名、参数类型、描述都不进 realm。部署想持有带类型的工具、想渲染 schema，那是它的自由——`score::Interface` 与两个渲染就是为此留在 score 里的——但 realm 的桥只收一个名字与一个值，门不因此改变。
 - **不按声明校验实参。** score 的接缝没有类型可校验；想校验的宿主在自己的闭包里做。
-- **不创建 realm。** 桥里的函数可以指向一个 booth，不能造一个。ADR-0051 的边界（c）照旧：`RealmSet` 在任何 booth 手里都够不着。`job.submit` 如果将来要加，是唯一那扇被批准的门，并且要有自己的记录——它对所有载体的效果一样，而且是权限的扩大，不是桥里的一行。
+- **不创建 realm。** 桥里的函数可以指向一个 booth，不能造一个。ADR-0051 的边界（c）照旧，只有一个被点名的例外：`ctx.dispatch`，摊位把 job 交出去跑的那扇门（ADR-0056）。它对所有载体的效果一样，是权限的扩大，所以有自己的记录，而不是桥里的一行。
 - **没有按调用的桥。** 桥在 booth 实例化时建好。能在两次调用之间换答案的程序，意味着同一份代码行在两次调用上行为不同，而只有一本 journal。
 
 ## 后果
@@ -70,8 +64,8 @@ pub struct Job {
 
 ## 已落地 / 未做
 
-- **已落地**：`host_bridge_for` 里的 ctx 层；调用模型（`ctx.invoke`）；score 的 `needs` 与 `Host`。
-- **待做**：`host_bridge_for` 里由 `needs` 驱动的这一层；对着 booth 注册表的 `address(name)`；`Job.check_tools` 与它的预检；effector ADR-0007 的 `score` 载体；下面的测试。
+- **已落地**：`host_bridge_for` 里的 ctx 层；调用模型（`ctx.invoke`）；score 的 `needs`、`Interface` 与分层表；effector ADR-0007 的 `score` 载体——它把 `host_bridge_for` 注册的东西包成 `std` 之上的一层。
+- **待做**：`host_bridge_for` 里由 `needs` 驱动的这一层（今天桥只是一层 `*`，非 `std` 的名字都走同一条路）；对着 booth 注册表的 `address(name)`；`ctx.dispatch`（ADR-0056）——键已定、未实现，需要一个门上的句柄，而 realm 现在不持有它。
 
 ## 测试
 
@@ -79,7 +73,7 @@ pub struct Job {
 cargo test -p aura-realm --test dispatch_bindings
 ```
 
-四个用例：程序写 `search_web`，到的是注册在键 `search_web` 上的那个 booth，参数是图里写的那些；`check_tools: true` 且有一个名字没有地址，在 realm 存在之前拒掉 job 并点名那一步；`check_tools: false` 且同一个名字挂在死路径上，整次跑完；程序写 `emit`，到的是 realm 的 `emit` 而不是同名的 booth。
+三个用例：程序写 `search_web`，到的是注册在键 `search_web` 上的那个 booth，参数是图里写的那些；程序写一个没人注册的名字且挂在死路径上，整次跑完（语言不发问存在，表只在发火时回答）；程序写 `emit`，到的是 realm 的 `emit` 而不是同名的 booth。
 
 ## 相关记录
 
@@ -87,7 +81,8 @@ cargo test -p aura-realm --test dispatch_bindings
 - ADR-0043 —— ctx 对象；桥里排在前面的那些名字。
 - score `docs/adr/0001-a-name-is-a-method.md` —— 这里去填的接缝。
 - effector `docs/adr/0007-a-carrier-gets-a-table.md` —— 查名字的那个载体。
-- gravity `docs/adr/0019-schematic-becomes-score.md` —— 写图、并注册它要寻址的那些 booth 的组织方。
+- gravity `docs/adr/0019-gravity-submits-a-job.md` —— 组装 job 并提交的组织方。
+- `docs/adr/0056-the-door-a-booth-may-knock-on.md` —— `ctx.dispatch`，摊位唯一拥有的造 realm 的权力。
 
 ## 勘误（2026-12-02）—— 接缝是一叠方法表
 

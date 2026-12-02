@@ -1,0 +1,65 @@
+# 0056 — the door a booth may knock on: `ctx.dispatch`
+
+> **Languages:** [English](0056-the-door-a-booth-may-knock-on.md) (primary) · [中文](0056-the-door-a-booth-may-knock-on.zh-CN.md)
+
+**Status:** Proposed (2026-12-02). Widens ADR-0051's boundary (c) in exactly one place; depends on effector ADR-0005 (the job envelope) and gravity ADR-0019 (who submits).
+**Date:** 2026-12-02
+
+## Context
+
+ADR-0051 ruled that a booth cannot create realms: `RealmSet` is not reachable from anything a booth can call, because a booth that could mint a realm could mint authority. ADR-0055 left one exception open and named it — `job.submit` — saying it would need its own record, since it is a widening of authority that applies to every carrier.
+
+The need is now concrete. A turn's work is a `Job`: an ordered list of calls, with scope, resources and placement around them (effector ADR-0005). A booth that runs turns should hand that list to the realm and be told what happened — not carry an engine for it. gravity is the first such booth, and `schematic` is what it carries today.
+
+## Decision
+
+**RULING — one key: `ctx.dispatch`. Its argument is a job; its answer is the job's outcome. The realm mints the temporary realm, runs the ops, destroys it, and says so. No other realm-creating authority crosses the bridge.**
+
+### 1. The call
+
+```rust
+// the bridge key, as a booth sees it
+ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
+```
+
+- **The argument is the envelope**, not a shape of our own: `Job`'s fields are already the vocabulary (effector ADR-0005), and a second spelling would be a second thing to keep in step.
+- **`booth` is filled by the door** with the caller's instance key. The caller does not name whose state the results become — it is a booth, and it has exactly one answer to that question.
+- **The answer is `JobOutcome`**: `job`, `booth`, `realm`, `placement`, `nodes`, `ops`, `destroyed`. A caller that wants to know what it could reach gets `nodes`; a caller that wants to know the realm is gone gets `destroyed` rather than guessing.
+
+### 2. What the door keeps
+
+- **Preflight is unconditional.** `Dispatch::run` already checks the whole job — declarations, op targets, `needs`, placement — before a realm exists (dispatch.rs, step 1). That is the check a composer would otherwise ask for with a flag; here it is not optional, because the caller is a booth and the cost of a half-run is real.
+- **The realm rules still hold.** `SharedScope` is refused, an op naming an undeclared type is refused before any op runs, an unreachable placement is refused rather than silently widened. Dispatch gains a caller; it does not gain a second policy.
+- **Scope, resources and placement are the caller's to declare and the door's to enforce.** A booth that dispatches a job with `Placement::Machine { .. }` gets exactly that machine or a refusal.
+
+### 3. What the door refuses
+
+- **A job's realm has no door.** The realm minted for a job is built without the key: a temporary realm cannot mint another, and the refusal is what keeps nesting from becoming unbounded. The error names the fact — "this realm was minted for a job and cannot dispatch".
+- **Recursion through a resident booth is still possible** — dispatching a job whose op calls the booth that dispatched it. That is a program's own loop, and it stops the same way any call loop does: at the caller's depth limit and the door's own bookkeeping. It is not prevented here, and pretending otherwise would be a promise the door cannot keep.
+- **Nothing about how the job runs crosses the bridge.** There is no progress, no streaming, no cancellation handle: one blocking call, one outcome. The async face belongs to the executor seam (ADR-0034/0036), and `Pending` is where it will arrive (score ADR-0001 §5).
+
+### 4. The shape of the call today
+
+The bridge functions are synchronous (`Fn(Value) -> Result<Value>`), and the door is `async`, so the closure parks a blocking thread on it — the same thing `ctx.invoke` does, and the reason carriers run their program on a blocking thread at all. A booth that dispatches many jobs in one call pays one thread for the duration; that is the honest cost of a synchronous seam, and it is small next to a realm.
+
+## Consequences
+
+- **A booth can spend work.** That is the widening: before this, a booth could address booths one call at a time; now it can hand over a list, and the realm will run it with its own scope. Budgets, if the plane wants them, are enforced here — the door is the one place a job enters.
+- **gravity stops carrying an engine.** Its turn ends in one call (gravity ADR-0019), and `schematic` leaves.
+- **One record for one widening.** ADR-0051's boundary keeps its shape; this is the named exception, with the rules that make it an exception and not a hole.
+- **The job is now the unit a booth's work is visible in.** `JobOutcome` is what a turn's audit reads, which is a better record than a fold in a booth's memory.
+
+## Tests
+
+```
+cargo test -p aura-realm --test dispatch_door
+```
+
+Three cases: a script booth reaches the key and gets an outcome whose `booth` is its own instance; a job's realm is refused the key by name; a job naming an undeclared type is refused before any op runs.
+
+## Related records
+
+- ADR-0051 — the entrance, and boundary (c) this record names the exception to.
+- ADR-0055 — the bridge and the method table a `score` booth is handed.
+- effector ADR-0005 — the job envelope; `0a77ce3` withdrew `JobSource::Plan`.
+- gravity ADR-0019 — the first caller: a turn is a job.

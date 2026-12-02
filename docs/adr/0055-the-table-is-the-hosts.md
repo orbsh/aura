@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0055-the-table-is-the-hosts.md) (primary) · [中文](0055-the-table-is-the-hosts.zh-CN.md)
 
-**Status:** Proposed (2026-12-02). Depends on score ADR-0001 (the seam) and effector ADR-0007 (the carrier). Amends ADR-0051's preflight only.
+**Status:** Accepted (2026-12-02). Depends on score ADR-0001 (the seam, landed) and effector ADR-0007 (the carrier, landed). Amends ADR-0051's preflight only.
 **Date:** 2026-12-02
 
 ## Context
@@ -38,29 +38,22 @@ for name in needs.iter().map(|n| &n.op) {
 
 The closure's argument is the program's `args` port when it wrote one, else `{}` — the same rule the score carrier applies (effector ADR-0007 §3), so the two halves agree without a third convention.
 
-### 2. Checking is the Job's choice
+### 2. Checking belongs to the door, not to a flag
 
-```rust
-pub struct Job {
-    // … id, booth, scope, ops, resources, placement, attachments
-    /// Resolve each name the program asks for to an address before the realm
-    /// is built, and refuse the job if one has none.
-    #[serde(default)]
-    pub check_tools: bool,
-}
-```
+There is no `check_tools` field, and no per-job switch. The realm checks a job once, where a job enters: `Dispatch::run` preflights the whole envelope — declarations, op targets, `needs`, placement — before a realm exists (ADR-0056 §2). A job defect therefore costs nothing and leaves no half-run, and a composer cannot turn the check off.
 
-- **`check_tools: false`** (default, and score's own stance): nothing is verified ahead. A name with no address is discovered when that step fires, and the failure names the node, the line and the name — the same sentence score produces locally for "this run binds nothing under that name".
-- **`check_tools: true`**: dispatch walks `score::needs(&graph)` and resolves each name. One with no address refuses the whole job before any realm exists, listing the step. That is the belt-and-braces a platform wants for work it did not compose itself.
-- **Either way**, a resolved address that turns out to be wrong (a booth that does not exist at call time) fails at the call, with the realm's error, not silently.
+What is *not* checked ahead is the inside of a program: whether a name the graph asks for has an address. That stays score's stance — a name with no method fails where it fires, in the table's words, naming the node and its line. The two checks are different questions and neither is optional:
 
-Who sets it: the composer. k10r and gravity build the graph from a tool table they hold, so they already know; a job assembled by hand, or one whose tool table came from somewhere the platform does not trust, sets `check_tools: true`.
+- **the job** is checked by the door (a call to a booth nobody registered, a declaration nobody made);
+- **the program** is checked at the firing by the table it was handed (a step nobody answers).
+
+A name that resolves to an address which turns out to be wrong at call time fails at the call with the realm's error — not silently, and not by a preflight that guessed.
 
 ### 3. What the realm does *not* do
 
 - **It does not take an interface list.** No signature, no parameter types, no description crosses into the realm. If a deployment wants typed tools and schema rendering it is free to hold `score::Interface` values — the type and its two renderings live in score for that reason — but the realm's bridge takes a name and a value, and the door does not change.
 - **It does not check arguments against declarations.** score's own seam has no types to check against; a host that wants checking does it inside its closure.
-- **It does not create realms.** A bridge function may address a booth; it may not create one. ADR-0051's boundary (c) stands: `RealmSet` is not reachable from any booth. `job.submit`, if it is ever added, is the one sanctioned door and it gets its own record — it applies to every carrier, and it is a widening of authority, not a line in a bridge.
+- **It does not create realms.** A bridge function may address a booth; it may not create one. ADR-0051's boundary (c) stands, with one named exception: `ctx.dispatch`, the door a booth knocks on to have a job run (ADR-0056). It is a widening of authority that applies to every carrier, so it has its own record rather than being a line in a bridge.
 - **No per-call bridge.** The bridge is built when the booth is instantiated. A program that could swap answers between calls would mean one code row behaves two ways with one journal.
 
 ## Consequences
@@ -72,8 +65,9 @@ Who sets it: the composer. k10r and gravity build the graph from a tool table th
 
 ## Landed / not yet
 
-- **Landed:** the ctx layer in `host_bridge_for`; the call model (`ctx.invoke`); score's `needs` and `Host`.
-- **To build:** the `needs`-driven layer in `host_bridge_for`; `address(name)` against the booth registry; `Job.check_tools` and its preflight; the `score` carrier from effector ADR-0007; the tests below.
+- **Landed:** the ctx layer in `host_bridge_for`; the call model (`ctx.invoke`); score's `needs`, `Interface` and the layered table; the `score` carrier (effector ADR-0007), which wraps whatever `host_bridge_for` registered as the top layer over `std`.
+- **Not yet:** the `needs`-driven layer in `host_bridge_for` (today the bridge is one `*` layer, so every non-`std` name arrives the same way); `address(name)` against the booth registry; `ctx.dispatch` (ADR-0056) — the key is decided, not built, and it needs a handle on the door in a realm that currently holds none.
+- **Changed by the landing:** the bridge hands the ports across as one object, which is the shape `ctx.invoke` already takes (`invoke(type: "booth", key: "counter", handler: "bump")`), so a score program addresses a booth without aura translating names.
 
 ## Tests
 
@@ -81,15 +75,16 @@ Who sets it: the composer. k10r and gravity build the graph from a tool table th
 cargo test -p aura-realm --test dispatch_bindings
 ```
 
-Four cases: a program naming `search_web` reaches the booth registered under that key, with the args the graph wrote; `check_tools: true` with a name that has no address refuses the job before a realm exists, naming the step; `check_tools: false` with the same name on a dead path runs to completion; a program naming `emit` reaches the realm's `emit` and not the booth of that name.
+Three cases: a program naming `search_web` reaches the booth registered under that key, with the args the graph wrote; the same program with a name nobody registered, on a dead path, runs to completion (the language asks nothing; the table answers at the firing); a program naming `emit` reaches the realm's `emit` and not the booth of that name.
 
 ## Related records
 
 - ADR-0051 — dispatch creates the realm (preflight, boundaries).
 - ADR-0043 — the ctx object; the names that come first in the bridge.
 - score `docs/adr/0001-a-name-is-a-method.md` — the seam this fills.
-- effector `docs/adr/0007-a-carrier-gets-a-table.md` — the carrier that looks names up.
-- gravity `docs/adr/0019-schematic-becomes-score.md` — the composer that writes graphs and registers the booths they address.
+- effector `docs/adr/0007-a-carrier-gets-a-table.md` — the carrier this bridge feeds.
+- `docs/adr/0056-the-door-a-booth-may-knock-on.md` — `ctx.dispatch`, the one realm-creating authority a booth has.
+- gravity `docs/adr/0019-gravity-submits-a-job.md` — the composer that writes graphs and registers the booths they address.
 
 ## Errata (2026-12-02) — the seam is a stack of method tables
 

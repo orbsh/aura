@@ -1,0 +1,65 @@
+# 0056 — 摊位可以敲的那道门：`ctx.dispatch`
+
+> **语言：** [English](0056-the-door-a-booth-may-knock-on.md)（主） · [中文](0056-the-door-a-booth-may-knock-on.zh-CN.md)
+
+**状态：** 提议（2026-12-02）。在恰好一处放宽 ADR-0051 的边界 (c)；依赖 effector ADR-0005（job 信封）与 gravity ADR-0019（谁提交）。
+**日期：** 2026-12-02
+
+## 背景
+
+ADR-0051 裁定摊位不能造 realm：`RealmSet` 从摊位能调到的任何地方都不可达，因为一个能造 realm 的摊位就能造权力。ADR-0055 留了一个例外并把名字写下了 —— `job.submit` —— 并说它需要自己的记录，因为它是对每个载体都成立的权力放宽。
+
+现在这个需求具体了。一次轮次的工作是一个 `Job`：一串有序的调用，外面套着 scope、resources 与 placement（effector ADR-0005）。跑轮次的摊位应该把这张清单交给 realm，然后被告知结果 —— 而不是自己背着引擎。gravity 是第一个这样的摊位，`schematic` 就是它现在背的东西。
+
+## 裁决
+
+**裁决 —— 只有一个键：`ctx.dispatch`。参数是一个 job，回答是这个 job 的结果。realm 造临时 realm、按序跑 ops、销毁它、并说出这一点。没有任何其它造 realm 的权力穿过桥。**
+
+### 1. 这个调用
+
+```rust
+// 摊位看到的桥键
+ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
+```
+
+- **参数就是那个信封**，不是我们自己另造的形状：`Job` 的字段已经是那套词汇（effector ADR-0005），再拼一次就是又一个要对齐的东西。
+- **`booth` 由门来填**，取自调用者自己的实例键。调用者不指定"结果归谁" —— 它是一个摊位，这个问题它只有一个答案。
+- **回答是 `JobOutcome`**：`job`、`booth`、`realm`、`placement`、`nodes`、`ops`、`destroyed`。想知道自己够得着什么的调用者拿到 `nodes`；想知道 realm 已经不在的调用者拿到 `destroyed`，而不是去猜。
+
+### 2. 门保留的东西
+
+- **预检是无条件的。** `Dispatch::run` 本来就在 realm 存在之前检查整个 job —— 声明、op 目标、`needs`、placement（dispatch.rs 第 1 步）。那正是组装方原本要用一个开关去要的检查；在这里它不是可选项，因为调用者是一个摊位，而半个 run 的代价是真的。
+- **realm 的规则照旧。** `SharedScope` 被拒，op 命名未声明的类型在任何 op 跑之前被拒，够不到的 placement 被拒而不是悄悄放宽。dispatch 多了一个调用者，没有多一套策略。
+- **scope、resources、placement 由调用者声明、由门执行。** 一个提交 `Placement::Machine { .. }` 的摊位，要么得到那台机器，要么得到拒绝。
+
+### 3. 门拒绝的东西
+
+- **job 的 realm 没有门。** 为 job 造的 realm 不带这个键：临时 realm 不能再造一个，这条拒绝正是嵌套不会失控的原因。错误说出这个事实 —— "this realm was minted for a job and cannot dispatch"。
+- **经由常驻摊位的递归仍然可能** —— 提交一个 job，它的某个 op 又调用那个提交它的摊位。那是程序自己的循环，它像任何调用循环一样在调用方的深度上限和门的记账处停下。这里不阻止它，假装阻止就是门做不到的承诺。
+- **job 怎么跑，一点都不过桥。** 没有进度、没有流、没有取消句柄：一次阻塞调用、一个结果。异步面属于执行器接缝（ADR-0034/0036），`Pending` 会从那里来（score ADR-0001 §5）。
+
+### 4. 今天这个调用的形状
+
+桥上的函数是同步的（`Fn(Value) -> Result<Value>`），门是 `async`，所以闭包把一条阻塞线程停在上面 —— 与 `ctx.invoke` 做的事相同，也正是载体要在阻塞线程上跑程序的原因。一次调用里 dispatch 很多 job 的摊位，会为此付一条线程；这是同步接缝的诚实代价，比起一个 realm 它很小。
+
+## 后果
+
+- **摊位能花工作量了。** 这就是放宽之处：此前摊位只能一次一个调用地去寻址别的摊位；现在它能把一张清单交出去，由 realm 以它自己的 scope 去跑。预算若要，就在这里执行 —— 门是 job 进入的唯一位置。
+- **gravity 不必再背引擎。** 它的轮次以一次调用结束（gravity ADR-0019），`schematic` 退场。
+- **一处放宽、一条记录。** ADR-0051 的边界保持形状；这是被点名的例外，连带着让它成为例外而不是窟窿的规则。
+- **job 成为摊位工作可见的单位。** `JobOutcome` 就是一次轮次的审计要读的东西，比摊位内存里的 fold 更好的记录。
+
+## 测试
+
+```
+cargo test -p aura-realm --test dispatch_door
+```
+
+三种情形：脚本摊位到达这个键，拿到的结果的 `booth` 就是它自己的实例；job 的 realm 被按名拒绝这个键；job 命名未声明的类型时，在任何 op 跑之前就被拒。
+
+## 相关记录
+
+- ADR-0051 —— 入口，以及本记录为其点名例外的边界 (c)。
+- ADR-0055 —— 桥，以及 `score` 摊位拿到的那张方法表。
+- effector ADR-0005 —— job 信封；`0a77ce3` 撤回了 `JobSource::Plan`。
+- gravity ADR-0019 —— 第一个调用者：一次轮次就是一个 job。

@@ -199,6 +199,25 @@ pub async fn resolve_host_call(
                 .map(|_| serde_json::Value::Null)
                 .map_err(|e| e.to_string())
         }
+        // The persisted schema copy the script face also answers with (`ctx.schema()`):
+        // the UPLOADED version, never a re-introspection — a remote booth must see the
+        // same contract a resident one sees.
+        HostOp::Schema => {
+            let realm = realm.lock().await;
+            // The schema copy lives on the REGISTRY (the `BoothDef` row), not on
+            // `BoothType` — that is the uploaded version the resident face answers
+            // with, so both faces read the same place.
+            match realm
+                .schema_of(&instance.booth_type)
+                .and_then(|schema| schema.clone())
+            {
+                Some(schema) => Ok(schema),
+                None => Err(format!(
+                    "ctx.schema: '{}' carries no interface_schema",
+                    instance.booth_type
+                )),
+            }
+        }
     }
 }
 

@@ -105,7 +105,7 @@ fn job(executor: &str, needs: Value) -> effector_protocol::Job {
     serde_json::from_value(json!({
         "id": "job-keyspace",
         "booth": "gravity/turn-1",
-        "source": { "kind": "ops", "ops": [{
+        "ops": [{
             "call": {
                 "call_id": "call-1",
                 "executor": executor,
@@ -115,7 +115,7 @@ fn job(executor: &str, needs: Value) -> effector_protocol::Job {
                 "code": { "url": "http://plane.invalid/code/00", "sha256": "00" }
             },
             "needs": needs
-        }] }
+        }]
     }))
     .expect("the job is a valid envelope")
 }
@@ -357,7 +357,7 @@ fn job_with(attachments: Vec<effector_protocol::Attachment>) -> effector_protoco
         id: "job-attach".to_string(),
         booth: "gravity/turn-1".to_string(),
         scope: Default::default(),
-        source: effector_protocol::JobSource::Ops { ops: Vec::new() },
+        ops: Vec::new(),
         resources: Vec::new(),
         placement: Default::default(),
         attachments,

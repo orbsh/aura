@@ -70,8 +70,9 @@
 //!
 //! ## What the envelope still cannot say (reported, not worked around)
 //!
-//! `JobSource::Plan` is refused by name: advancing a schematic run is the run's
-//! own authority, not this step's. And `Need` in effector ADR-0005 is the set of
+//! The envelope carries calls and only calls (effector ADR-0005, errata 2026-12-01):
+//! a graph language never enters it, so "run this graph" is a booth whose body is a
+//! graph — the same door every other language takes. And `Need` in effector ADR-0005 is the set of
 //! ctx SERVICES an op is granted (`store`/`emit`/`resource`/`timer`), not a
 //! dependency list; the op list's order IS the dependency ("in order"), and
 //! `needs` is enforced as the capability gate ADR-0005 describes — a service the
@@ -81,7 +82,7 @@ use crate::realm_set::{NamedRealm, RealmSet};
 use crate::{Realm, RealmId, SharedRealm};
 use aura_booth::call::Waited;
 use aura_booth::{Body, BoothType, InstanceId, InstanceKey, ReceiveDecl};
-use effector_protocol::{CallKind, Job, JobSource, Need, OnError, Op, Placement, Scope};
+use effector_protocol::{CallKind, Job, Need, OnError, Op, Placement, Scope};
 use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
@@ -371,9 +372,6 @@ impl JobOutcome {
 /// what to do with it.
 #[derive(Debug)]
 pub enum DispatchError {
-    /// `JobSource::Plan`: advancing a schematic run belongs to the run's own
-    /// authority, not to this door.
-    PlanSource,
     /// A `Scope::Shared` job's results are the installation's; this door creates
     /// a realm that dies with the job, so carrying it would silently discard
     /// what the job said to keep.
@@ -430,11 +428,6 @@ pub enum DispatchError {
 impl std::fmt::Display for DispatchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PlanSource => write!(
-                f,
-                "a plan job names a definition by hash and a run to advance — that is \
-                 schematic's authority, not this door's (ADR-0051 step 2a carries ops only)"
-            ),
             Self::SharedScope => write!(
                 f,
                 "a shared-scope job's results are the installation's, and this door's realm \
@@ -780,8 +773,8 @@ impl<'a> Dispatch<'a> {
 
     /// The op list, in order, with each op's policy applied.
     ///
-    /// Order IS the dependency: a job's ops form a line (effector ADR-0005 —
-    /// `JobSource::Ops` is "the graph is a line"), so op N+1 runs only if op N
+    /// Order IS the dependency (effector ADR-0005: the envelope has no edge list),
+    /// so op N+1 runs only if op N
     /// did not stop the job. An op that stopped it leaves its successors
     /// `NotRun`, said per op rather than implied by a shorter list.
     async fn run_ops(
@@ -950,10 +943,7 @@ struct Step<'a> {
 
 /// Everything that can be decided before a realm exists.
 fn preflight<'a>(job: &'a Job, decls: &'a [BoothDecl]) -> Result<Vec<Step<'a>>, DispatchError> {
-    let ops: &'a [Op] = match &job.source {
-        JobSource::Ops { ops } => ops,
-        JobSource::Plan { .. } => return Err(DispatchError::PlanSource),
-    };
+    let ops: &'a [Op] = &job.ops;
     if job.scope == Scope::Shared {
         return Err(DispatchError::SharedScope);
     }

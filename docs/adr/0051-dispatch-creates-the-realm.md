@@ -40,6 +40,22 @@ The declarations arrive with the submission, because they are not expected to ex
 
 6. **A temporary realm cannot create a realm.** Jobs may nest (effector ADR-0005); realms do not (ADR-0050 §7). A job's nested jobs run in the same temporary realm, which is also what makes the graph's nodes visible to each other.
 
+### Two ways work reaches a booth
+
+A booth that was registered is a **venue**. It outlives every call, its rows land in the engine's own store (fjall in production), and work reaches it as `call` — which answers — or as `emit`, which is routed to whatever the type's `@on` declared. Nothing on that path is one-shot, and none of it needs an envelope.
+
+A job is the other path, and it exists for one situation: **the definition arrives with the work.** Declarations that were never registered (a skill taken out of a store), a work list, an owner for the results, an audience for the frames, and an idempotency key. Dispatch mints a realm for exactly those, and the three things a registered venue supplies for free — a place to live, a name to call, a channel to watch — are supplied by the envelope instead:
+
+| | registered booth | job |
+|---|---|---|
+| where the definition comes from | an earlier `register` | the submission's `attachments` |
+| state | the engine's store | the minted realm's own memory, gone with it |
+| how work arrives | `call` (answers) / `emit` (routed) | its ops, in order (a graph is a booth those ops call) |
+| how the result is seen | the call's value, or queues you subscribe to | `job.frame` in the submitting booth's own queue |
+| identity | `type/key` | the job id — the idempotency key |
+
+The envelope is not a second execution engine: the calls inside it are the same calls and the emits the same emits. What differs is the **scope** they run in — memory instead of fjall, destroyed at the end, addressed to one booth instead of routed — and that scope is the whole reason the door exists.
+
 ## Consequences
 
 - **gravity stops needing fixed nodes in the dispatch layer.** Its skill graph becomes: read the nodes out of k10r (a step), declare them, dispatch. The pre-placed nodes and the routing that fed them are deleted, not kept for compatibility.
@@ -52,7 +68,7 @@ The declarations arrive with the submission, because they are not expected to ex
 
 The realm side of dispatch is implemented in `crates/realm/src/dispatch.rs` and entered from the engine at `Engine::dispatch(&job, &decls)`. A job now does five things, in this order, and the order is the design:
 
-1. **Preflight, before a realm exists.** The whole job is checked: `JobSource::Ops` only (`Plan` is refused by name — advancing a schematic run is the run's own authority), `Scope::Turn` only (`Shared` results belong to the installation, and a realm that dies with the job cannot hold them), no duplicate or unnamed declaration, every op's `executor` parses as `type/key` (ADR-0042), every type an op names is one of the job's declarations, and every op's `needs` can be granted. A job naming a type it did not declare therefore fails **by name, before any op runs**, and leaves nothing behind.
+1. **Preflight, before a realm exists.** The whole job is checked: it carries calls and only calls (the envelope has no graph-language variant — effector ADR-0005), `Scope::Turn` only (`Shared` results belong to the installation, and a realm that dies with the job cannot hold them), no duplicate or unnamed declaration, every op's `executor` parses as `type/key` (ADR-0042), every type an op names is one of the job's declarations, and every op's `needs` can be granted. A job naming a type it did not declare therefore fails **by name, before any op runs**, and leaves nothing behind.
 2. **Mint.** `RealmSet::create_ephemeral` — a uuidv7 and an in-memory engine of its own (ADR-0050 §5). No row, no prefix, no watermark step, so a refused or failed job cannot move the parent's id sequence.
 3. **Register.** Every declaration through the caller's `Registrar`. The engine's impl is `Engine::register_into_with` → `Realm::register_definition`, which is the body `Engine::register_into` ends at: the `BoothName` row, the `BoothDef` row carrying the declaration's `interface_schema`, the `EventRoute` rows and the code blob, written into the realm's OWN store. One rule, two engines (ADR-0050 §6) — no second registry, no second ns rule, and the declaration's schema wins over introspection because a declaration is data written for this job.
 4. **Run.** The op list in order, each op with its `on_error`: `Fail` records the failure and stops the job, and its successors are reported `NotRun` with the reason (never dropped from a shorter list); `Skip` records it and continues; `Retry { times }` makes at most `times` **additional** attempts (effector ADR-0005: `times: 2` is three runs, not two); `Never` is exactly one attempt and is never re-entered. The outcome lists every op with its policy, its attempt count and its result.
@@ -94,11 +110,20 @@ Named so this record cannot be read as a promise larger than it is:
 - **gravity / k10r integration** — reading a skill graph out of k10r and dispatching it. §Consequences describes that end state; step 2a is the realm half only.
 - **Shared-scope jobs** — refused by name rather than mis-carried; they need a door to a realm that outlives the job, which is a different decision.
 
+## Errata (2026-12-01) — `JobSource::Plan` is withdrawn, not deferred
+
+This record refused that variant because "advancing a run is the run's own authority". The reasoning stands and has since been settled in the harder direction: the variant is gone from the envelope (effector ADR-0005, errata 2026-12-01). Two reasons, and the second is this record's own subject:
+
+- **Language neutrality.** A `Plan` job's work list can only be produced by a graph language, so carrying it would make the platform defer to one graph language — the opposite of an envelope that carries calls.
+- **Lifetime.** A run is long-lived: it has a journal and can be resumed. The realm minted here is one-shot and dies with the job, so "advance run 7" inside that scope would tie a long thing's advancement to a short thing's lifetime.
+
+What this door needs is therefore unchanged and no longer pending: work arrives as calls. A graph arrives as a booth whose body is a score program, called by an op, resolving its own operations as calls into the realm's booths, with progress leaving as frames. The k10r end state in Deferred keeps its shape for the same reason — k10r emits a graph, and the graph is a booth.
+
 ## Tests
 
 Run by the workspace suite (`cargo test --workspace`); named because each one is a claim this record makes:
 
-- `crates/engine/tests/dispatch_job.rs` — `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared` (order is the dependency, and `needs.store` is really granted), `skip_records_the_failure_and_carries_on`, `fail_stops_the_job_and_its_successors_are_reported_not_run`, `retry_two_runs_the_step_three_times_and_no_more`, `never_runs_exactly_once_even_when_a_later_step_fails`, `a_failing_never_step_is_one_attempt_and_is_not_retried`, `a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`, `needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`, `a_plan_job_and_a_shared_scope_job_are_refused_by_name`. Every one of these runs through the engine's registration door, so the production path is what is exercised.
+- `crates/engine/tests/dispatch_job.rs` — `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared` (order is the dependency, and `needs.store` is really granted), `skip_records_the_failure_and_carries_on`, `fail_stops_the_job_and_its_successors_are_reported_not_run`, `retry_two_runs_the_step_three_times_and_no_more`, `never_runs_exactly_once_even_when_a_later_step_fails`, `a_failing_never_step_is_one_attempt_and_is_not_retried`, `a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`, `needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`, `a_shared_scope_job_is_refused_by_name`. Every one of these runs through the engine's registration door, so the production path is what is exercised.
 - `crates/engine/tests/dispatch_job.rs` — `a_frame_a_job_emits_reaches_the_booth_that_dispatched_it` (a frame an op emits lands in the dispatcher's queue with its path, its event name and its payload), `a_job_with_no_channel_out_cannot_emit_at_all` (a temporary realm with no channel refuses the emit by name).
 - `crates/realm/tests/dispatch_realm.rs` — `a_job_leaves_the_parent_keyspace_byte_identical` (a real fjall keyspace swept before and after a job that registers a declaration with storage, writes through its plan and emits an event: the parent's STATE namespaces identical in keys and values, its queue plane gaining exactly one row — the frame — the emitted name still at depth 0, the realm gone from `live()`), `a_booths_realm_cannot_be_bound_to_the_parent_store` (both boundary-(a) refusals, by name), `a_realm_cannot_open_a_child_realm` (boundary (c), by name).
 

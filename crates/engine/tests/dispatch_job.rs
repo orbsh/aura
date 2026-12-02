@@ -114,7 +114,7 @@ fn job(id: &str, ops: Vec<Value>) -> Job {
     serde_json::from_value(json!({
         "id": id,
         "booth": "gravity/turn-1",
-        "source": { "kind": "ops", "ops": ops }
+        "ops": ops
     }))
     .expect("the job is a valid envelope")
 }
@@ -482,27 +482,18 @@ async fn a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs
 }
 
 #[tokio::test]
-async fn a_plan_job_and_a_shared_scope_job_are_refused_by_name() {
+async fn a_shared_scope_job_is_refused_by_name() {
     let engine = Engine::start(&Default::default()).await.unwrap();
     let log = Arc::new(Mutex::new(Vec::new()));
     let decls = vec![BoothDecl::new("step", worker(log.clone()))];
-
-    let plan: Job = serde_json::from_value(json!({
-        "id": "job-plan",
-        "booth": "gravity/turn-1",
-        "source": { "kind": "plan", "plan_hash": "deadbeef", "run": "run-7" }
-    }))
-    .unwrap();
-    let err = dispatch(&engine, &plan, &decls).await.expect_err("plan jobs are out of scope");
-    assert!(matches!(err.downcast_ref::<DispatchError>(), Some(DispatchError::PlanSource)));
 
     let shared: Job = serde_json::from_value(json!({
         "id": "job-shared",
         "booth": "gravity/turn-1",
         "scope": "shared",
-        "source": { "kind": "ops", "ops": [
+        "ops": [
             op("step/a", json!({ "step": "one" }), json!({}), failed_policy())
-        ] }
+        ]
     }))
     .unwrap();
     let err = dispatch(&engine, &shared, &decls)
@@ -546,7 +537,7 @@ fn job_with(id: &str, ops: Vec<Value>, attachments: Vec<Value>) -> Job {
     serde_json::from_value(json!({
         "id": id,
         "booth": "gravity/turn-1",
-        "source": { "kind": "ops", "ops": ops },
+        "ops": ops,
         "attachments": attachments,
     }))
     .expect("the job is a valid envelope")
@@ -821,7 +812,7 @@ fn pinned(id: &str, ops: Vec<Value>, machine: &str) -> Job {
         "id": id,
         "booth": "gravity/turn-1",
         "placement": { "kind": "machine", "machine": machine },
-        "source": { "kind": "ops", "ops": ops }
+        "ops": ops
     }))
     .expect("the job is a valid envelope")
 }
@@ -831,7 +822,7 @@ fn placed(id: &str, ops: Vec<Value>, labels: &[&str]) -> Job {
         "id": id,
         "booth": "gravity/turn-1",
         "placement": { "kind": "labels", "labels": labels },
-        "source": { "kind": "ops", "ops": ops }
+        "ops": ops
     }))
     .expect("the job is a valid envelope")
 }

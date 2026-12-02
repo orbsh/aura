@@ -40,6 +40,22 @@ struct BoothDecl {
 
 6. **临时 realm 不能再建 realm。** job 可以嵌套（effector ADR-0005），realm 不行（ADR-0050 §7）。嵌套的 job 落在同一个临时 realm 里，这也正是图里的节点能互相看见的原因。
 
+### 工作到达摊位的两条路
+
+注册过的 booth 是一个**场地**。它活得比任何一次调用都久，写入落在引擎自己的存储里（生产是 fjall），工作以 `call` 到达它 —— 有返回值 —— 或者以 `emit` 到达，再由该类型 `@on` 声明过的东西决定去向。这条路上没有任何一次性的东西，也不需要信封。
+
+Job 是另一条路，它只为一件事存在：**定义随工作一起到达。** 从没注册过的声明（比如从存储里取出来的一套技能）、一份工作列表、结果的归属、帧的观众，以及一个幂等键。dispatch 正是为这些开一个 realm，于是注册场地免费提供的那三样 —— 待的地方、能调的名字、能看的通道 —— 改由信封提供：
+
+| | 注册过的 booth | job |
+|---|---|---|
+| 定义从哪来 | 之前的 `register` | 投递时的 `attachments` |
+| 状态 | 引擎的存储 | 新开 realm 自己的内存，随它消失 |
+| 工作怎么到 | `call`（有返回）/ `emit`（按路由） | 它自己的 ops，按序（图是这些 op 去调的某个摊位） |
+| 结果怎么看 | 调用的返回值，或自己订阅的队列 | `job.frame`，落在提交方自己的队列里 |
+| 身份 | `type/key` | job id —— 幂等键 |
+
+信封不是第二个执行引擎：里面的调用就是同样的调用，emit 也是同样的 emit。不同的只是它们跑在哪个**作用域**里 —— 内存而不是 fjall、结束时销毁、定向给一个摊位而不是按路由分发 —— 而这个作用域正是这扇门存在的全部理由。
+
 ## 后果
 
 - **gravity 不再需要分发层里的固定节点。** 它的 skill 图变成：从 k10r 读出节点（一步）、声明它们、派单。那些预置节点与喂给它们的路由被删除，而不是为了兼容保留。
@@ -52,7 +68,7 @@ struct BoothDecl {
 
 派单的 realm 侧实现在 `crates/realm/src/dispatch.rs`，从引擎的 `Engine::dispatch(&job, &decls)` 进入。一个 job 现在按这个顺序做五件事，而顺序本身就是设计：
 
-1. **预检，在任何 realm 存在之前。** 整个 job 先被检查：只接受 `JobSource::Ops`（`Plan` 按名拒绝 —— 推进一份 schematic run 是那份 run 自己的权限）、只接受 `Scope::Turn`（`Shared` 的结果属于整个安装，而一个随 job 死掉的 realm 装不下它们）、声明不重名也不无名、每个 op 的 `executor` 都能解析成 `type/key`（ADR-0042）、每个 op 指名的类型都是本 job 的某条声明、每个 op 的 `needs` 都授得出来。于是"job 指了自己没声明的类型"会在**任何 op 跑之前按名失败**，且什么都没留下。
+1. **预检，在任何 realm 存在之前。** 整个 job 先被检查：它装的是调用、也只有调用（信封没有图语言变体 —— effector ADR-0005）、只接受 `Scope::Turn`（`Shared` 的结果属于整个安装，而一个随 job 死掉的 realm 装不下它们）、声明不重名也不无名、每个 op 的 `executor` 都能解析成 `type/key`（ADR-0042）、每个 op 指名的类型都是本 job 的某条声明、每个 op 的 `needs` 都授得出来。于是"job 指了自己没声明的类型"会在**任何 op 跑之前按名失败**，且什么都没留下。
 2. **建域。** `RealmSet::create_ephemeral` —— 一个 uuidv7 加一个属于它自己的内存引擎（ADR-0050 §5）。没有行、没有前缀、水位不前进，所以一个被拒或失败的 job 动不了父的 id 序列。
 3. **注册。** 每条声明都经调用方给的 `Registrar`。引擎的实现是 `Engine::register_into_with` → `Realm::register_definition`，也就是 `Engine::register_into` 最后落到的那段身体：`BoothName` 行、带着声明里 `interface_schema` 的 `BoothDef` 行、`EventRoute` 行、代码 blob，全部写进 realm **自己**的存储。一条规则，两个引擎（ADR-0050 §6）—— 没有第二个注册表，没有第二条 ns 规则；并且声明的 schema 压过自省，因为声明是为这个 job 写下的数据。
 4. **执行。** op 列表按序，每个 op 按自己的 `on_error`：`Fail` 记下失败并停下 job，其后的 op 报成 `NotRun` 并带上原因（不是从更短的列表里消失）；`Skip` 记下失败继续；`Retry { times }` 至多再做 `times` 次**追加**尝试（effector ADR-0005：`times: 2` 是三次运行，不是两次）；`Never` 恰好一次尝试，且永不被重新进入。outcome 逐个 op 列出它的策略、尝试次数与结果。
@@ -94,11 +110,20 @@ struct BoothDecl {
 - **gravity / k10r 集成** —— 从 k10r 读出 skill 图并派单。§后果描述的是那个终局；步骤 2a 只是 realm 这一半。
 - **Shared 作用域的 job** —— 按名拒绝，而不是勉强携带：它们需要一扇通向"比 job 活得久"的 realm 的门，那是另一个决定。
 
+## 勘误（2026-12-01）—— `JobSource::Plan` 是被撤回，不是被推迟
+
+本记录当初拒掉那个变体，理由是"推进一份 run 是那份 run 自己的权限"。这个理由成立，而且后来在更彻底的方向上定了案：那个变体已经从信封里删掉（effector ADR-0005，2026-12-01 勘误）。两条理由，第二条正是本记录自己的主题：
+
+- **语言中立。** 一个 `Plan` job 的工作列表只能由某种图语言产生，承载它等于让平台听命于某一种图语言 —— 这与"信封只装调用"正相反。
+- **生命周期。** run 是长期存在：有 journal、可以续跑。这里开的 realm 是一次性的、随 job 销毁，于是"推进 run 7"落进那个作用域，就是把长寿之物的推进权挂在短命之物的寿命上。
+
+所以这扇门需要的东西没有变，也不再悬着：工作以调用的形式到达。图以一个摊位的身份到达 —— 它的 body 是一段 score 程序，被某个 op 调用，它自己的操作再解析成对该 realm 内摊位的调用，进度以帧的形式出去。推迟节里的 k10r 终态出于同样的理由保持形状：k10r 导出的是一张图，而那张图就是一个摊位。
+
 ## 测试
 
 由工作区套件跑（`cargo test --workspace`）；逐个点名，因为每一条都是本记录的主张：
 
-- `crates/engine/tests/dispatch_job.rs` —— `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared`（顺序即依赖，且 `needs.store` 真的被授予）、`skip_records_the_failure_and_carries_on`、`fail_stops_the_job_and_its_successors_are_reported_not_run`、`retry_two_runs_the_step_three_times_and_no_more`、`never_runs_exactly_once_even_when_a_later_step_fails`、`a_failing_never_step_is_one_attempt_and_is_not_retried`、`a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`、`needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`、`a_plan_job_and_a_shared_scope_job_are_refused_by_name`。这些全部走引擎的注册门，所以被检验的是生产路径。
+- `crates/engine/tests/dispatch_job.rs` —— `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared`（顺序即依赖，且 `needs.store` 真的被授予）、`skip_records_the_failure_and_carries_on`、`fail_stops_the_job_and_its_successors_are_reported_not_run`、`retry_two_runs_the_step_three_times_and_no_more`、`never_runs_exactly_once_even_when_a_later_step_fails`、`a_failing_never_step_is_one_attempt_and_is_not_retried`、`a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`、`needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`、`a_shared_scope_job_is_refused_by_name`。这些全部走引擎的注册门，所以被检验的是生产路径。
 - `crates/engine/tests/dispatch_job.rs` —— `a_frame_a_job_emits_reaches_the_booth_that_dispatched_it`（op 里 `ctx.emit` 的一帧落在派单者队列里，带路径、事件名与载荷）、`a_job_with_no_channel_out_cannot_emit_at_all`（没有通道的临时 realm 按名拒绝 emit）。
 - `crates/realm/tests/dispatch_realm.rs` —— `a_job_leaves_the_parent_keyspace_byte_identical`（真实 fjall 键空间在一个"注册带存储的声明、经计划写入、再 emit"的 job 前后各扫一遍：键**与**值都相同、realm 从 `live()` 消失、父的注册表与队列不受影响）、`a_booths_realm_cannot_be_bound_to_the_parent_store`（边界 (a) 的两个拒绝，按名）、`a_realm_cannot_open_a_child_realm`（边界 (c)，按名）。
 

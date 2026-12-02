@@ -13,7 +13,7 @@ tokio = { workspace = true }
 # (`induction_protocol::Encoding`, re-exported below). ADR-0037 §2's
 # "aura-booth stays effector-free" ruling holds: this is the protocol crate,
 # not effector's product line, and the persisted serde values are unchanged.
-induction-protocol = { path = "../../../induction/crates/induction-protocol" }
+induction-protocol = { git = "https://github.com/orbsh/induction", branch = "main" }
 
 [lints]
 workspace = true

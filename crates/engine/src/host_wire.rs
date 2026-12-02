@@ -168,7 +168,11 @@ pub async fn resolve_host_call(
         // node). A resource is minted for the turn's own account, so an activation with no
         // owner is a refusal, not a default: materialising for "somebody" would be minting a
         // grant nobody asked for.
-        HostOp::ResourceMaterial { kind, write } => {
+        HostOp::ResourceMaterial { kind, verb } => {
+            // The direction is a NAME, checked against the protocol's vocabulary at the door: an
+            // unknown verb must not be read as "not a get" and minted for the wrong way.
+            let verb = effector_protocol::resource::Verb::parse(verb)
+                .map_err(|e| e.to_string())?;
             let realm = realm.lock().await;
             let tenant = realm
                 .owner_of(instance)
@@ -180,7 +184,7 @@ pub async fn resolve_host_call(
                 })?;
             let material = realm
                 .resources
-                .material(&tenant, kind.as_str(), *write)
+                .material(&tenant, kind.as_str(), verb.writes())
                 .map_err(|e| e.to_string())?;
             Ok(serde_json::json!({
                 "base": material.base,

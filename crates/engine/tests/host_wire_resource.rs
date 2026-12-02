@@ -59,7 +59,7 @@ async fn the_plane_mints_material_for_the_turns_own_account() {
     // would be a grant nobody asked for, so this is a refusal and not a default.
     let ask = HostOp::ResourceMaterial {
         kind: "git".into(),
-        write: false,
+        verb: "get".into(),
     };
     let err = aura_engine::host_wire::resolve_host_call(&realm, &id, &ask)
         .await
@@ -91,7 +91,7 @@ async fn the_plane_mints_material_for_the_turns_own_account() {
         &id,
         &HostOp::ResourceMaterial {
             kind: "object".into(),
-            write: false,
+            verb: "get".into(),
         },
     )
     .await

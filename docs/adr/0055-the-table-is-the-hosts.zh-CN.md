@@ -69,7 +69,13 @@ for name in needs.iter().map(|n| &n.op) {
 
 ## 测试
 
-暂无，这一节如实说没有，而不是指一个不存在的文件：这条裁决需要的三个用例——程序写 `search_web`，到的是注册在键 `search_web` 上的那个 booth，参数是图里写的那些；程序写一个没人注册的名字且挂在死路径上，整次跑完（语言不发问存在，表只在发火时回答）；程序写 `emit`，到的是 realm 的 `emit` 而不是同名的 booth——属于 `address(name)` 落地时那个 `dispatch_bindings` 要装的测试。
+```
+cargo test -p aura-realm --test dispatch_bindings
+```
+
+解析本身的规则：程序问到的名字正是语言缺少的那些（`examples/bound.score` 问 `recall`，语言自带的 `lit` / `print` 不算问）；每个名字的地址就是它自己，因为摊位的键就是名字；一个实例都没活时，名字一律落 Singleton。解析不了的文本什么也不问——载体用它自己的话拒掉，桥不为读不懂的东西编名字。
+
+这个文件仍欠的（卡在一套跑载体的 realm harness，不卡在这条裁决上）：名字真的到某个 booth 且参数是图里写的那些；`emit` 到的是 realm 的 `emit` 而不是同名摊位；一个没人注册的名字在发火那一刻失败。
 
 ## 相关记录
 

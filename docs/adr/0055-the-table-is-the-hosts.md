@@ -72,7 +72,13 @@ A name that resolves to an address which turns out to be wrong at call time fail
 
 ## Tests
 
-None yet, and the record says so rather than pointing at a file that does not exist: the three cases this decision needs — a program naming `search_web` reaching the booth registered under that key with the args the graph wrote; the same program with an unregistered name on a dead path running to completion (the language asks nothing, the table answers at the firing); a program naming `emit` reaching the realm's `emit` and not the booth of that name — are the tests `dispatch_bindings` will hold when `address(name)` is built.
+```
+cargo test -p aura-realm --test dispatch_bindings
+```
+
+The resolution's own rules: the names a program asks for are exactly the ones the language lacks (`examples/bound.score` asks for `recall`, and the language's `lit` / `print` are not asks); each name is addressed at itself, because a booth's key is its name; with nothing live every name falls to the singleton. A text that does not parse asks nothing — the carrier refuses it in its own words, and the bridge does not invent names for what it could not read.
+
+Still owed by that file, and blocked on the carrier under a realm harness rather than on this decision: a name reaching a real booth with the args the graph wrote, `emit` reaching the realm's `emit` and not the booth of that name, and an unregistered name failing where it fires.
 
 ## Related records
 

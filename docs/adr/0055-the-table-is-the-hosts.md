@@ -66,16 +66,13 @@ A name that resolves to an address which turns out to be wrong at call time fail
 ## Landed / not yet
 
 - **Landed:** the ctx layer in `host_bridge_for`; the call model (`ctx.invoke`); score's `needs`, `Interface` and the layered table; the `score` carrier (effector ADR-0007), which wraps whatever `host_bridge_for` registered as the top layer over `std`.
-- **Not yet:** the `needs`-driven layer in `host_bridge_for` (today the bridge is one `*` layer, so every non-`std` name arrives the same way); `address(name)` against the booth registry; `ctx.dispatch` (ADR-0056) — the key is decided, not built, and it needs a handle on the door in a realm that currently holds none.
+- **Built since:** `ctx.dispatch` (ADR-0056) — the key, the door, and a door on every realm the engine opens.
+- **Not yet:** the `needs`-driven layer in `host_bridge_for` (today the bridge is one `*` layer, so every non-`std` name arrives the same way — the carrier's fallback already routes any name to the host's map, so what is missing is the entries, not the layering); `address(name)` against the booth registry.
 - **Changed by the landing:** the bridge hands the ports across as one object, which is the shape `ctx.invoke` already takes (`invoke(type: "booth", key: "counter", handler: "bump")`), so a score program addresses a booth without aura translating names.
 
 ## Tests
 
-```
-cargo test -p aura-realm --test dispatch_bindings
-```
-
-Three cases: a program naming `search_web` reaches the booth registered under that key, with the args the graph wrote; the same program with a name nobody registered, on a dead path, runs to completion (the language asks nothing; the table answers at the firing); a program naming `emit` reaches the realm's `emit` and not the booth of that name.
+None yet, and the record says so rather than pointing at a file that does not exist: the three cases this decision needs — a program naming `search_web` reaching the booth registered under that key with the args the graph wrote; the same program with an unregistered name on a dead path running to completion (the language asks nothing, the table answers at the firing); a program naming `emit` reaching the realm's `emit` and not the booth of that name — are the tests `dispatch_bindings` will hold when `address(name)` is built.
 
 ## Related records
 

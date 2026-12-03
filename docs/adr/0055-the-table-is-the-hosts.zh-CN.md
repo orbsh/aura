@@ -69,11 +69,7 @@ for name in needs.iter().map(|n| &n.op) {
 
 ## 测试
 
-```
-cargo test -p aura-realm --test dispatch_bindings
-```
-
-三个用例：程序写 `search_web`，到的是注册在键 `search_web` 上的那个 booth，参数是图里写的那些；程序写一个没人注册的名字且挂在死路径上，整次跑完（语言不发问存在，表只在发火时回答）；程序写 `emit`，到的是 realm 的 `emit` 而不是同名的 booth。
+暂无，这一节如实说没有，而不是指一个不存在的文件：这条裁决需要的三个用例——程序写 `search_web`，到的是注册在键 `search_web` 上的那个 booth，参数是图里写的那些；程序写一个没人注册的名字且挂在死路径上，整次跑完（语言不发问存在，表只在发火时回答）；程序写 `emit`，到的是 realm 的 `emit` 而不是同名的 booth——属于 `address(name)` 落地时那个 `dispatch_bindings` 要装的测试。
 
 ## 相关记录
 

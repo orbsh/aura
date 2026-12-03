@@ -139,6 +139,37 @@ async fn a_job_may_name_a_type_its_own_realm_declares() {
     );
 }
 
+/// ADR-0056 §C3: a realm the engine makes reachable BY NAME gets a door too,
+/// and the door seeds from THAT realm — not from whichever realm the engine
+/// happens to hold as its main one.
+#[tokio::test]
+async fn a_booth_in_any_realm_the_engine_opened_can_knock() {
+    let engine = Engine::start(&Default::default()).await.unwrap();
+    engine
+        .register_in("other", BoothType::script("echo", "steel", ECHO))
+        .await
+        .unwrap();
+    engine
+        .register_in("other", BoothType::script("knock", "steel", KNOCK_TYPED))
+        .await
+        .unwrap();
+
+    let out = match engine
+        .call_in("other", id("knock", "k3"), "execute", json!({}))
+        .await
+        .expect("the call answers")
+    {
+        aura_booth::call::Waited::Done(Ok(v)) => v,
+        other => panic!("expected Done, got {other:?}"),
+    };
+
+    assert_eq!(
+        out["ops"][0]["result"]["value"],
+        json!({ "v": 7 }),
+        "the job's realm was seeded from `other`, where the caller lives: {out}"
+    );
+}
+
 #[tokio::test]
 async fn a_realm_minted_for_a_job_has_no_door() {
     let engine = Engine::start(&Default::default()).await.unwrap();

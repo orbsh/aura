@@ -18,6 +18,10 @@ pub struct Engine {
     /// structural isolation — a NamedRealm handle cannot reach another
     /// realm.
     pub realm_set: Arc<aura_realm::realm_set::RealmSet>,
+    /// The registration path a door hands to a job's realm — the engine's own,
+    /// minus the engine (`Declaring`). Held here so every realm the engine makes
+    /// reachable gets a door built the same way (ADR-0056 §C3).
+    registrar: Arc<dyn aura_realm::dispatch::Registrar>,
 }
 
 impl Engine {
@@ -52,17 +56,16 @@ impl Engine {
         Realm::spawn_evictor(&realm);
         // Boot reload (Phase 4.5b): persisted script booths re-register from
         // the meta store — definitions outlive the process.
-        let engine = Self { realm, realm_set };
+        let engine = Self {
+            realm: realm.clone(),
+            realm_set,
+            registrar: std::sync::Arc::new(Declaring),
+        };
         // The job door (ADR-0056): this realm's booths may hand it a job. It is
         // installed HERE, on the realm a booth lives in, and nowhere else — the
         // realms `Dispatch` mints for a job are built without one.
         {
-            let door = std::sync::Arc::new(aura_realm::dispatch::Door::new(
-                &engine.realm_set,
-                &engine.realm,
-                std::sync::Arc::new(Declaring),
-            ));
-            engine.realm.lock().await.set_door(door);
+            engine.install_door(&engine.realm).await;
         }
         // Boot reload (ADR-0025 Plan A): definitions live in the DATA
         // plane's okm instance (booth_defs beside mq/state) — which is
@@ -195,6 +198,36 @@ impl Engine {
     /// declaration (explicit > introspected). The script never touches
     /// the engine: introspection is a pure function the host calls,
     /// direction is host ← script.
+    /// Give one realm a door (ADR-0056 §C3).
+    ///
+    /// One door PER REALM, not one shared handle: a door seeds a job's realm
+    /// from the realm its caller lives in, so a shared handle would seed every
+    /// job from whichever realm was installed last.
+    async fn install_door(&self, realm: &SharedRealm) {
+        let door = std::sync::Arc::new(aura_realm::dispatch::Door::new(
+            &self.realm_set,
+            realm,
+            self.registrar.clone(),
+        ));
+        realm.lock().await.set_door(door);
+    }
+
+    /// Open a realm and make it dispatchable.
+    ///
+    /// Every realm the engine makes reachable by NAME comes through here, which
+    /// is what makes "a booth in any realm the engine opened can dispatch" a
+    /// property rather than a thing each caller remembers (ADR-0056 §C3). A
+    /// realm opened directly on `realm_set` still has no door: that is not the
+    /// engine making it reachable, and a booth there is outside its registry.
+    async fn realm_named(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<aura_realm::realm_set::NamedRealm> {
+        let ns = self.realm_set.open(name).await?;
+        self.install_door(&ns.realm()).await;
+        Ok(ns)
+    }
+
     pub async fn register(&self, booth: BoothType) -> anyhow::Result<()> {
         self.register_into(&self.realm, booth).await
     }
@@ -457,7 +490,7 @@ impl Engine {
     /// is the application's choice. No credential derivation exists
     /// anywhere on this path.
     pub async fn register_in(&self, realm: &str, booth: BoothType) -> anyhow::Result<()> {
-        let ns = self.realm_set.open(realm).await?;
+        let ns = self.realm_named(realm).await?;
         // Same introspection + persistence path as register() (ADR-0026 §3:
         // the ctx.store plan resolves from the persisted interface_schema —
         // a named-realm type without it has no ctx.store surface).
@@ -475,7 +508,7 @@ impl Engine {
         handler: &str,
         args: serde_json::Value,
     ) -> anyhow::Result<aura_booth::call::Waited> {
-        let ns = self.realm_set.open(realm).await?;
+        let ns = self.realm_named(realm).await?;
         Realm::call(&ns.realm(), None, target, handler, args)
             .await?
             .wait()
@@ -491,7 +524,7 @@ impl Engine {
         event: &str,
         data: serde_json::Value,
     ) -> anyhow::Result<()> {
-        let ns = self.realm_set.open(realm).await?;
+        let ns = self.realm_named(realm).await?;
         Realm::emit(&ns.realm(), emitter, event, data).await
     }
 

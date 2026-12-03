@@ -58,6 +58,7 @@ ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
 - **A0，job 里的类型可能本来就有。** 门从摊位所在的那个 realm 给新造的 realm 播种：每个 op 的 `type` 先去调用者自己的注册表里查，先注册进 job 的 realm（`Realm::declaration` 连 schema 一起克隆——没有 schema 的播种类型没有 store plan、也没有路由）。于是 `boothset` 附件变成可选的，并且在它开口的地方胜出：job 带来的定义覆盖播种的那份。以"命名了没声明的类型"为由拒绝一个 job 是错规则——调用一个宿主已经在跑的 mount 不是背声明，是调用。
 - **A1，代码按地址或内联。** `PersistedBooth` 多一个 `code: Option<CodeAddress{url, sha256}>`，`source` 变成"可为空"。两者只能有一个：都带的声明会让"哪个才是程序"变成一条看不见的规则，而字节与地址不符时它已经是另一个程序。
 - **A2，门去取。** `DeclIn::into_decl` 在工作线程上解析 `code`（`ureq`，`CODE_CAP` 与附件上限相同），字节的 sha256 与地址不符就拒绝——报文里带摊位名、URL、实际拿到的和期望的。内联代码不取件，所以两种形态都是一等公民，而不是一种从另一种里掉出来。
+- **C3，引擎打开的每个 realm 都有门。** 门在 `Engine::install_door` 里按 realm 造，`Engine::realm_named`（`register_in` / `call_in` / `emit_in` 按名打开 realm 的唯一入口）负责装上，于是"引擎让它可达的 realm 里的摊位能 dispatch"成了一条性质。一个 realm 一道门而不是一个共享句柄：门用调用者所在的 realm 给 job 的 realm 播种，共享句柄会让每个 job 都从最后安装的那个 realm 播种。直接在 `realm_set` 上打开的 realm 仍然没有门——那不是引擎让它可达。
 - `JobOutcome::to_json` —— 加它是因为这个结果**根本过不了 JSON 边界**：`RealmId::Ephemeral(u128)` 超出 JSON 的数字宽度，于是桥说 id 自己的渲染（`ephemeral:0197…`），与日志行里那句相同。
 
 ## 测试

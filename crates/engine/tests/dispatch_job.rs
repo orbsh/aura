@@ -514,6 +514,7 @@ fn wire_decl(name: &str, language: &str) -> aura_booth::persist::PersistedBooth 
         name: name.to_string(),
         language: language.to_string(),
         source: "(define (execute args) args)".to_string(),
+        code: None,
         encoding: Default::default(),
         idle_ttl_secs: None,
         max_exec_secs: None,
@@ -581,19 +582,29 @@ async fn a_job_whose_declarations_ride_its_attachment_reaches_the_same_door() {
     );
 }
 
+/// No attachment is legal now (ADR-0056 §A0): a job may name types its caller's
+/// realm declares. What is NOT legal is naming a type nobody declares — and that
+/// is still refused before a realm exists, still by name.
 #[tokio::test]
-async fn a_job_that_brought_no_declarations_is_refused_before_a_realm_exists() {
+async fn a_job_naming_a_type_nobody_declared_is_refused_before_a_realm_exists() {
     let engine = Engine::start(&Default::default()).await.unwrap();
     let job = job_with(
         "job-bare",
         vec![op("step/a", json!({}), json!({}), failed_policy())],
         Vec::new(),
     );
-    let err = engine.dispatch(&job).await.expect_err("no declarations arrived");
-    assert!(matches!(
-        err.downcast_ref::<DispatchError>(),
-        Some(DispatchError::Attachment { .. })
-    ));
+    let err = engine
+        .dispatch(&job)
+        .await
+        .expect_err("`step` is declared neither in the envelope nor in the caller's realm");
+    match err.downcast_ref::<DispatchError>() {
+        Some(DispatchError::UndeclaredType { name, declared, .. }) => {
+            assert_eq!(name, "step");
+            assert!(declared.is_empty(), "nothing was declared: {declared:?}");
+        }
+        Some(other) => panic!("expected an undeclared-type refusal, got {other}"),
+        None => panic!("expected a dispatch refusal, got {err}"),
+    }
     assert_eq!(engine.realm_set.live().await.unwrap(), vec!["main".to_string()]);
 }
 

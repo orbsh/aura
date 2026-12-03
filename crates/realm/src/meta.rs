@@ -230,9 +230,15 @@ pub struct CodeBlob {
 
 /// sha256 of bytes as fixed-size array (the key form).
 pub fn code_hash(source: &str) -> [u8; 32] {
+    code_hash_bytes(source.as_bytes())
+}
+
+/// The same hash over raw bytes: code that arrived from an HTTP fetch is
+/// checked before it is decoded, so the check cannot depend on it being text.
+pub fn code_hash_bytes(bytes: &[u8]) -> [u8; 32] {
     use sha2::Digest;
     let mut hasher = sha2::Sha256::new();
-    hasher.update(source.as_bytes());
+    hasher.update(bytes);
     hasher.finalize().into()
 }
 
@@ -305,6 +311,9 @@ impl BoothDef {
                 name: self.name,
                 language: self.language,
                 source: String::new(), // filled by the blob hydrate below
+                // A persisted row IS the code's home: what restores from the meta
+                // store was uploaded here, so there is never an address to fetch.
+                code: None,
                 encoding: match self.encoding {
                     // 0 = json (the default every registration starts from).
                     1 => aura_booth::Encoding::Cbor,
@@ -451,6 +460,7 @@ mod ns_schema_tests {
             name: "sc".into(),
             language: "steel".into(),
             source: "x".into(),
+            code: None,
             encoding: Default::default(),
             idle_ttl_secs: None,
             max_exec_secs: None,
@@ -493,6 +503,7 @@ mod ns_schema_tests {
                 name: "p".into(),
                 language: "steel".into(),
                 source: "x".into(),
+                code: None,
                 encoding: Default::default(),
                 idle_ttl_secs: None,
             max_exec_secs: None,
@@ -521,6 +532,7 @@ mod ns_schema_tests {
             name: "big".into(),
             language: "steel".into(),
             source: "(define (execute a) a)".into(),
+            code: None,
             encoding: Default::default(),
             idle_ttl_secs: None,
             max_exec_secs: None,
@@ -543,6 +555,7 @@ mod tests {
             name: name.into(),
             language: "steel".into(),
             source: "(define (execute args) args)".into(),
+            code: None,
             encoding: Default::default(),
             idle_ttl_secs: Some(300),
             max_exec_secs: None,

@@ -94,6 +94,51 @@ async fn a_booth_hands_the_realm_a_job_and_hears_what_came_of_it() {
     assert_eq!(out["ops"], json!([]), "{out}");
 }
 
+/// A typing job: one op against a type THIS realm already declares, and no
+/// `boothset` at all (ADR-0056 §A0). The door seeds the job's realm from the
+/// realm the booth lives in, so a caller that merely calls a mount does not ship
+/// that mount's definition back to the host that owns it.
+const KNOCK_TYPED: &str = r#"
+(define (execute args)
+  (ctx.dispatch
+    (hash "id" "job-seeded"
+          "ops" (list (hash "call" (hash "call_id" "c1"
+                                         "executor" "echo/seed"
+                                         "entry" "execute"
+                                         "language" "steel"
+                                         "args" (hash "v" 7)
+                                         "code" (hash "url" "" "sha256" "")))))))
+"#;
+
+#[tokio::test]
+async fn a_job_may_name_a_type_its_own_realm_declares() {
+    let engine = Engine::start(&Default::default()).await.unwrap();
+    engine
+        .register(BoothType::script("echo", "steel", ECHO))
+        .await
+        .unwrap();
+    engine
+        .register(BoothType::script("knock", "steel", KNOCK_TYPED))
+        .await
+        .unwrap();
+
+    let out = match engine
+        .call(id("knock", "k2"), "execute", json!({}))
+        .await
+        .expect("the call answers")
+    {
+        aura_booth::call::Waited::Done(Ok(v)) => v,
+        other => panic!("expected Done, got {other:?}"),
+    };
+
+    assert_eq!(out["ops"].as_array().map(Vec::len), Some(1), "{out}");
+    assert_eq!(
+        out["ops"][0]["result"]["value"],
+        json!({ "v": 7 }),
+        "the op ran in the job's realm against the type the caller's realm declares: {out}"
+    );
+}
+
 #[tokio::test]
 async fn a_realm_minted_for_a_job_has_no_door() {
     let engine = Engine::start(&Default::default()).await.unwrap();

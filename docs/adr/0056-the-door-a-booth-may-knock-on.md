@@ -55,15 +55,19 @@ The bridge functions are synchronous (`Fn(Value) -> Result<Value>`), and the doo
 - `Realm.door: Option<Arc<Door>>` — installed by `Engine::start` on the realm a booth lives in, and nowhere else. `Dispatch`-minted realms are built with `None`, so "a job's realm has no door" is a property, not a check.
 - `engine::Declaring` — the registrar a door holds: the engine's registration path (`register_decl`) with none of the engine. `register_decl` reads no field of `Engine`, which is exactly why the loop does not close.
 - The key: `host_bridge_for` gains `door: Option<&Arc<Door>>` and inserts `dispatch` unconditionally — present in a job's realm too, where it refuses by name. The `booth` field is overwritten from `ctx.self_id`, never taken from the argument.
+- **A0, the job's types may already exist.** The door seeds the minted realm from the realm the booth lives in: every op's `type` is looked up in the caller's own registry and registered into the job's realm first (`Realm::declaration` clones the type WITH its schema — without it the seeded type would have no store plan and no routes). The `boothset` attachment is therefore optional and wins where it speaks: a job that brings a definition replaces the seeded one. Refusing a job for "naming types it did not declare" was the wrong rule — a caller calling a mount the host already runs is not shipping a declaration, it is calling.
+- **A1, code by address or inline.** `PersistedBooth` gains `code: Option<CodeAddress{url, sha256}>`, and `source` becomes optional-by-emptiness. Exactly one of the two may be present: a declaration that carries both makes "which one is the program" a rule nobody can see, and a byte string that disagrees with an address is a different program than the caller meant.
+- **A2, the door fetches.** `DeclIn::into_decl` resolves a `code` on a worker thread (`ureq`, `CODE_CAP` = the attachment cap), and refuses when the bytes' sha256 is not the address's — the refusal names the booth, the URL, what arrived and what was expected. Nothing is fetched for inline code, so both forms are first-class rather than one falling out of the other.
 - `JobOutcome::to_json` — added because the outcome could not cross a JSON boundary at all: `RealmId::Ephemeral(u128)` exceeds what JSON can hold, so the bridge speaks the id's own rendering (`ephemeral:0197…`), the same string a log line carries.
 
 ## Tests
 
 ```
 cargo test -p aura-engine --test dispatch_door
+cargo test -p aura-realm --test dispatch_realm
 ```
 
-Four cases: a steel booth reaches the key and gets an outcome whose `booth` is its own instance and whose realm is gone; the same booth inside a realm `Dispatch` minted is refused with "this realm was minted for a job and cannot dispatch"; the engine still registers through its own door; and the job's op list carries no edge information.
+Five cases: a steel booth reaches the key and gets an outcome whose `booth` is its own instance and whose realm is gone; a job naming a type its own realm declares runs WITHOUT any `boothset`; the same booth inside a realm `Dispatch` minted is refused with "this realm was minted for a job and cannot dispatch"; the engine still registers through its own door; and the job's op list carries no edge information. The realm tests cover code by address: a declaration fetched and verified, a fetch whose sha256 disagrees refused by name, and a declaration carrying neither (or both) refused before any realm exists.
 
 ## Related records
 

@@ -59,6 +59,7 @@ impl Engine {
         {
             let door = std::sync::Arc::new(aura_realm::dispatch::Door::new(
                 &engine.realm_set,
+                &engine.realm,
                 std::sync::Arc::new(Declaring),
             ));
             engine.realm.lock().await.set_door(door);

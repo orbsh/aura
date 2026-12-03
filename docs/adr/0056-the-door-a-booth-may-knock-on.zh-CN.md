@@ -55,15 +55,19 @@ ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
 - `Realm.door: Option<Arc<Door>>` —— 由 `Engine::start` 装在摊位实际所在的那个 realm 上，别处不装。`Dispatch` 造出来的 realm 构造时就是 `None`，所以"job 的 realm 没有门"是一条性质，不是一个检查。
 - `engine::Declaring` —— 门持有的那个注册者：引擎的注册路径（`register_decl`）减去引擎本身。`register_decl` 不读 `Engine` 的任何字段，这正是环不闭合的原因。
 - 这个键：`host_bridge_for` 多一个 `door: Option<&Arc<Door>>` 参数，无条件插入 `dispatch` —— 在 job 的 realm 里也在，只是按名拒绝。`booth` 由 `ctx.self_id` 覆盖，绝不取自参数。
+- **A0，job 里的类型可能本来就有。** 门从摊位所在的那个 realm 给新造的 realm 播种：每个 op 的 `type` 先去调用者自己的注册表里查，先注册进 job 的 realm（`Realm::declaration` 连 schema 一起克隆——没有 schema 的播种类型没有 store plan、也没有路由）。于是 `boothset` 附件变成可选的，并且在它开口的地方胜出：job 带来的定义覆盖播种的那份。以"命名了没声明的类型"为由拒绝一个 job 是错规则——调用一个宿主已经在跑的 mount 不是背声明，是调用。
+- **A1，代码按地址或内联。** `PersistedBooth` 多一个 `code: Option<CodeAddress{url, sha256}>`，`source` 变成"可为空"。两者只能有一个：都带的声明会让"哪个才是程序"变成一条看不见的规则，而字节与地址不符时它已经是另一个程序。
+- **A2，门去取。** `DeclIn::into_decl` 在工作线程上解析 `code`（`ureq`，`CODE_CAP` 与附件上限相同），字节的 sha256 与地址不符就拒绝——报文里带摊位名、URL、实际拿到的和期望的。内联代码不取件，所以两种形态都是一等公民，而不是一种从另一种里掉出来。
 - `JobOutcome::to_json` —— 加它是因为这个结果**根本过不了 JSON 边界**：`RealmId::Ephemeral(u128)` 超出 JSON 的数字宽度，于是桥说 id 自己的渲染（`ephemeral:0197…`），与日志行里那句相同。
 
 ## 测试
 
 ```
 cargo test -p aura-engine --test dispatch_door
+cargo test -p aura-realm --test dispatch_realm
 ```
 
-四种情形：steel 摊位到达这个键，拿到的结果的 `booth` 是它自己的实例、realm 已经不在了；同一个摊位在 `Dispatch` 造的 realm 里被拒，报文是 "this realm was minted for a job and cannot dispatch"；引擎照旧从自己那道门注册；job 的 op 清单不带任何边信息。
+五种情形：steel 摊位到达这个键，拿到的结果的 `booth` 是它自己的实例、realm 已经不在了；job 命名自己 realm 已声明的类型时，**不带** `boothset` 也能跑；同一个摊位在 `Dispatch` 造的 realm 里被拒，报文是 "this realm was minted for a job and cannot dispatch"；引擎照旧从自己那道门注册；job 的 op 清单不带任何边信息。realm 侧的测试覆盖代码按地址：取回并校验成功、sha256 不符按名拒绝、既不带 source 也不带 code（或两者都带）在 realm 存在之前就被拒。
 
 ## 相关记录
 

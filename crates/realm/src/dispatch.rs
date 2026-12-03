@@ -421,6 +421,10 @@ pub enum DispatchError {
         need: &'static str,
         why: String,
     },
+    /// A declaration's code could not be fetched, or the bytes are not the ones
+    /// the address named (ADR-0056 §A1). Refused before the realm exists, like
+    /// every other declaration defect.
+    Code { name: String, why: String },
     /// A declaration could not be written. The realm is destroyed before this is
     /// returned.
     Registration {
@@ -456,6 +460,9 @@ impl std::fmt::Display for DispatchError {
                 write!(f, "booth type `{name}` is declared twice in one job")
             }
             Self::UnnamedDecl => write!(f, "a booth declaration has no name to address"),
+            Self::Code { name, why } => {
+                write!(f, "booth `{name}`: its code could not be read — {why}")
+            }
             Self::UndeclaredType { op, name, declared } => write!(
                 f,
                 "op {op} names booth type `{name}`, which the job does not declare \
@@ -538,7 +545,7 @@ pub const ATTACHMENT_CAP: usize = 1 << 20; // 1 MiB
 ///
 /// Every refusal here happens BEFORE a realm exists, so a job whose declarations did not arrive
 /// leaves nothing behind and cannot half-run.
-pub fn decls_of(job: &Job) -> Result<Vec<BoothDecl>, DispatchError> {
+pub fn decls_of(job: &Job) -> Result<Vec<DeclIn>, DispatchError> {
     let total: usize = job.attachments.iter().map(|a| a.bytes.len()).sum();
     if total > ATTACHMENT_CAP {
         return Err(DispatchError::Attachment {
@@ -558,13 +565,12 @@ pub fn decls_of(job: &Job) -> Result<Vec<BoothDecl>, DispatchError> {
         });
     }
     let mut sets = job.attachments.iter().filter(|a| a.name == BOOTHSET_ATTACHMENT);
+    // No set at all is not a defect (ADR-0056 §A0): a job may name only types the
+    // caller's own realm already declares, and the door seeds those. An op that
+    // names something nobody declared is refused later, by name, listing what
+    // the job's realm actually got.
     let Some(set) = sets.next() else {
-        return Err(DispatchError::Attachment {
-            why: format!(
-                "no `{BOOTHSET_ATTACHMENT}` attachment: the job names types but did not bring \
-                 their declarations, and they do not exist anywhere else"
-            ),
-        });
+        return Ok(Vec::new());
     };
     if sets.next().is_some() {
         return Err(DispatchError::Attachment {
@@ -595,20 +601,124 @@ pub fn decls_of(job: &Job) -> Result<Vec<BoothDecl>, DispatchError> {
 
     Ok(booths
         .into_iter()
-        .map(|b| BoothDecl {
+        .map(|b| DeclIn {
             name: b.name,
-            body: Body::Script {
-                language: b.language,
-                source: b.source,
-                encoding: b.encoding,
-            },
+            language: b.language,
+            source: b.source,
+            code: b.code,
+            encoding: b.encoding,
             storage: b.schema,
+        })
+        .collect())
+}
+
+/// One declaration as the envelope brought it, before its code is resolved.
+///
+/// A declaration may CARRY its program (`source`) or NAME it (`code`), and the
+/// two are alternatives rather than a preference (ADR-0056 §A1): a byte string
+/// that disagrees with the address it was fetched from is a different program
+/// than the caller meant, and accepting both would make which one wins a rule
+/// nobody can see.
+pub struct DeclIn {
+    pub name: String,
+    pub language: String,
+    pub source: String,
+    pub code: Option<aura_booth::persist::CodeAddress>,
+    pub encoding: aura_booth::Encoding,
+    pub storage: Option<serde_json::Value>,
+}
+
+/// The most code one declaration may fetch. The same cap as attachments, for
+/// the same reason: a program past this size is bulk data and its home is a
+/// resource store (ADR-0025), not an envelope or a fetch at dispatch time.
+pub const CODE_CAP: usize = ATTACHMENT_CAP;
+
+impl DeclIn {
+    /// Resolve the code and hand back the declaration a realm can register.
+    pub async fn into_decl(self) -> Result<BoothDecl, DispatchError> {
+        let DeclIn {
+            name,
+            language,
+            source,
+            code,
+            encoding,
+            storage,
+        } = self;
+        let source = match (source.is_empty(), code) {
+            (true, None) => {
+                return Err(DispatchError::Code {
+                    name,
+                    why: "it declares no `source` and no `code`, so there is nothing to run"
+                        .to_string(),
+                })
+            }
+            (false, None) => source,
+            (false, Some(code)) => {
+                return Err(DispatchError::Code {
+                    name,
+                    why: format!(
+                        "it carries both its source and the address `{}`; one of the two is a \
+                         lie about the other",
+                        code.url
+                    ),
+                })
+            }
+            (true, Some(code)) => fetch_code(&name, code).await?,
+        };
+        Ok(BoothDecl {
+            name,
+            body: Body::Script {
+                language,
+                source,
+                encoding,
+            },
+            storage,
             // Routes are assembled from the schema's own `receives` at registration — the same
             // document, the same parse. Restating them here would be a second copy that can
             // disagree with the first.
             receives: Vec::new(),
         })
-        .collect())
+    }
+}
+
+/// Fetch a declaration's code and check it against the address it came from.
+///
+/// Blocking on a worker thread, not the runtime: `ureq` is synchronous, and a
+/// fetch that parked the executor would stall every other booth in the process.
+async fn fetch_code(name: &str, code: aura_booth::persist::CodeAddress) -> Result<String, DispatchError> {
+    let booth = name.to_string();
+    let failed = |why: String| DispatchError::Code {
+        name: booth.clone(),
+        why,
+    };
+    let fetched = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        use std::io::Read;
+        let url = code.url.clone();
+        let resp = ureq::get(&url)
+            .call()
+            .map_err(|e| format!("GET {url} failed: {e}"))?;
+        let mut bytes = Vec::new();
+        resp.into_reader()
+            .take(CODE_CAP as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("GET {url} broke off after {} bytes: {e}", bytes.len()))?;
+        if bytes.len() > CODE_CAP {
+            return Err(format!(
+                "{url} answered more than {CODE_CAP} bytes; that is bulk data, not a declaration"
+            ));
+        }
+        let got = crate::meta::code_hex(&crate::meta::code_hash_bytes(&bytes));
+        if !got.eq_ignore_ascii_case(&code.sha256) {
+            return Err(format!(
+                "{url} is not the code the address names: got sha256 {got}, expected {}",
+                code.sha256
+            ));
+        }
+        String::from_utf8(bytes).map_err(|e| format!("{url} is not UTF-8 text: {e}"))
+    })
+    .await
+    .map_err(|e| failed(format!("the fetch task did not finish: {e}")))?;
+    fetched.map_err(failed)
 }
 
 /// The bridge side of the job door (ADR-0056): the handle a booth's
@@ -621,13 +731,21 @@ pub fn decls_of(job: &Job) -> Result<Vec<BoothDecl>, DispatchError> {
 /// same loop from the other side.
 pub struct Door {
     set: Weak<RealmSet>,
+    /// The realm this door is installed on — where the job's types are already
+    /// declared. Weak for the same reason the set is: the realm OWNS this door.
+    home: Weak<tokio::sync::Mutex<crate::Realm>>,
     registrar: Arc<dyn Registrar>,
 }
 
 impl Door {
-    pub fn new(set: &Arc<RealmSet>, registrar: Arc<dyn Registrar>) -> Self {
+    pub fn new(
+        set: &Arc<RealmSet>,
+        home: &crate::SharedRealm,
+        registrar: Arc<dyn Registrar>,
+    ) -> Self {
         Self {
             set: Arc::downgrade(set),
+            home: Arc::downgrade(home),
             registrar,
         }
     }
@@ -640,7 +758,25 @@ impl Door {
             anyhow::anyhow!("the realm set this realm came from is gone")
         })?;
         tokio::runtime::Handle::current().block_on(async {
+            // The job's own envelope says what THIS job needs; the realm the
+            // booth lives in already declares the deployment's types. Seeding
+            // from it is what lets a caller submit `mount/<session>` without
+            // shipping the mount's definition back to the host that owns it.
+            let mut seeds: Vec<BoothDecl> = Vec::new();
+            if let Some(home) = self.home.upgrade() {
+                let home = home.lock().await;
+                for op in &job.ops {
+                    let name = op.call.executor.split('/').next().unwrap_or("");
+                    if seeds.iter().any(|d: &BoothDecl| d.name == name) {
+                        continue;
+                    }
+                    if let Some(decl) = home.declaration(name) {
+                        seeds.push(decl);
+                    }
+                }
+            }
             Dispatch::new(&set, self.registrar.as_ref())
+                .with_seed(seeds)
                 .run_attached(job)
                 .await
         })
@@ -651,18 +787,39 @@ impl Door {
 pub struct Dispatch<'a> {
     set: &'a RealmSet,
     registrar: &'a dyn Registrar,
+    /// Types the calling realm already declared, for the ops that name them.
+    /// Merged behind the envelope's own declarations: what a job says about
+    /// itself outranks what its neighbourhood happens to hold.
+    seeds: Vec<BoothDecl>,
 }
 
 impl<'a> Dispatch<'a> {
     pub fn new(set: &'a RealmSet, registrar: &'a dyn Registrar) -> Self {
-        Self { set, registrar }
+        Self {
+            set,
+            registrar,
+            seeds: Vec::new(),
+        }
+    }
+
+    pub fn with_seed(mut self, seeds: Vec<BoothDecl>) -> Self {
+        self.seeds = seeds;
+        self
     }
 
     /// The door a job that ARRIVED comes through: its declarations are read out of the
     /// envelope's attachment (ADR-0051 §Attachments). `run` remains the seam below it — the
     /// layer that already holds declarations in hand (composition, tests) enters there.
     pub async fn run_attached(&self, job: &Job) -> anyhow::Result<JobOutcome> {
-        let decls = decls_of(job)?;
+        let mut decls: Vec<BoothDecl> = Vec::new();
+        for incoming in decls_of(job)? {
+            decls.push(incoming.into_decl().await?);
+        }
+        for seed in &self.seeds {
+            if !decls.iter().any(|d| d.name == seed.name) {
+                decls.push(seed.clone());
+            }
+        }
         self.run(job, &decls).await
     }
 

@@ -220,7 +220,7 @@ fn a_job_leaves_the_parent_keyspace_byte_identical() {
             let at = if key.get(4) == Some(&0xFF) { 6 } else { 4 };
             let b0 = *key.get(at)?;
             let b1 = *key.get(at + 1)?;
-            (b0 & 0x80 != 0).then(|| ((b0 & 0x7F) as u16) << 8 | b1 as u16)
+            (b0 & 0x80 != 0).then_some(((b0 & 0x7F) as u16) << 8 | b1 as u16)
         };
         let state = |rows: Vec<(Vec<u8>, Vec<u8>)>| -> Vec<(Vec<u8>, Vec<u8>)> {
             rows.into_iter()
@@ -344,6 +344,7 @@ fn wire_decl(name: &str) -> aura_booth::persist::PersistedBooth {
         name: name.to_string(),
         language: "python".to_string(),
         source: "pass".to_string(),
+        code: None,
         encoding: Default::default(),
         idle_ttl_secs: None,
         max_exec_secs: None,
@@ -370,23 +371,33 @@ fn cbor(bytes: &[aura_booth::persist::PersistedBooth]) -> Vec<u8> {
     out
 }
 
-#[test]
-fn both_media_decode_to_the_same_declarations() {
+#[tokio::test]
+async fn both_media_decode_to_the_same_declarations() {
     let decls = vec![wire_decl("a"), wire_decl("b")];
-    let from_cbor = aura_realm::dispatch::decls_of(&job_with(vec![effector_protocol::Attachment {
-        name: "boothset".to_string(),
-        media: "application/cbor".to_string(),
-        bytes: cbor(&decls),
-    }]))
-    .expect("cbor decodes");
+    let mut from_cbor = Vec::new();
+    for incoming in
+        aura_realm::dispatch::decls_of(&job_with(vec![effector_protocol::Attachment {
+            name: "boothset".to_string(),
+            media: "application/cbor".to_string(),
+            bytes: cbor(&decls),
+        }]))
+        .expect("cbor decodes")
+    {
+        from_cbor.push(incoming.into_decl().await.expect("cbor materialises"));
+    }
 
     let json_bytes = serde_json::to_vec(&decls).expect("json");
-    let from_json = aura_realm::dispatch::decls_of(&job_with(vec![effector_protocol::Attachment {
-        name: "boothset".to_string(),
-        media: "application/json".to_string(),
-        bytes: json_bytes,
-    }]))
-    .expect("json decodes");
+    let mut from_json = Vec::new();
+    for incoming in
+        aura_realm::dispatch::decls_of(&job_with(vec![effector_protocol::Attachment {
+            name: "boothset".to_string(),
+            media: "application/json".to_string(),
+            bytes: json_bytes,
+        }]))
+        .expect("json decodes")
+    {
+        from_json.push(incoming.into_decl().await.expect("json materialises"));
+    }
 
     let names = |d: &[BoothDecl]| d.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&from_cbor), vec!["a".to_string(), "b".to_string()]);
@@ -410,9 +421,14 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
         Ok(decls) => panic!("expected a refusal, got {} declarations", decls.len()),
     };
 
-    // 1. Nothing arrived.
-    let why = refusal(job_with(Vec::new()));
-    assert!(why.contains("no `boothset` attachment"), "{why}");
+    // 1. Nothing arrived is NOT a refusal (ADR-0056 §A0): a job may name only
+    //    types its caller's realm already declares, and the door seeds those. An
+    //    op naming something nobody declared is refused later, by name.
+    assert!(
+        aura_realm::dispatch::decls_of(&job_with(Vec::new()))
+            .expect("no attachment is a job with no declarations of its own")
+            .is_empty()
+    );
 
     // 2. A name this door does not read: skipping it would let a job run without what it brought.
     let why = refusal(job_with(vec![effector_protocol::Attachment {
@@ -461,4 +477,157 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
         bytes: vec![0xff, 0x00],
     }]));
     assert!(why.contains("CBOR"), "{why}");
+}
+
+// ---------------------------------------------------------------------------
+// Code by address (ADR-0056 §A1): the envelope may NAME the program
+// ---------------------------------------------------------------------------
+
+/// A one-shot HTTP server: answers exactly one GET with `body`, then closes.
+fn serve_once(body: &[u8]) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let body = body.to_vec();
+    let handle = std::thread::spawn(move || {
+        if let Ok((mut sock, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes());
+            let _ = sock.write_all(&body);
+        }
+    });
+    (format!("http://{addr}/code"), handle)
+}
+
+fn code_decl(
+    name: &str,
+    url: &str,
+    sha: &str,
+) -> aura_booth::persist::PersistedBooth {
+    let mut d = wire_decl(name);
+    d.source = String::new();
+    d.code = Some(aura_booth::persist::CodeAddress {
+        url: url.to_string(),
+        sha256: sha.to_string(),
+    });
+    d
+}
+
+fn one(decl: aura_booth::persist::PersistedBooth) -> effector_protocol::Job {
+    job_with(vec![effector_protocol::Attachment {
+        name: "boothset".to_string(),
+        media: "application/cbor".to_string(),
+        bytes: cbor(&[decl]),
+    }])
+}
+
+#[tokio::test]
+async fn a_declaration_may_name_its_code_and_the_door_fetches_it() {
+    let program = b"print(1)\n".to_vec();
+    let sha = aura_realm::meta::code_hex(&aura_realm::meta::code_hash_bytes(&program));
+    let (url, server) = serve_once(&program);
+    let decl = code_decl("fetched", &url, &sha);
+
+    let incoming = aura_realm::dispatch::decls_of(&one(decl)).expect("decodes");
+    let resolved = incoming
+        .into_iter()
+        .next()
+        .expect("one declaration")
+        .into_decl()
+        .await
+        .expect("fetches and verifies");
+    server.join().expect("server");
+    assert_eq!(resolved.name, "fetched");
+    match resolved.body {
+        aura_booth::Body::Script { source, .. } => assert_eq!(source, "print(1)\n"),
+        _ => panic!("expected a script body"),
+    }
+}
+
+#[tokio::test]
+async fn a_fetch_that_disagrees_with_the_hash_is_refused() {
+    let program = b"print(1)\n".to_vec();
+    let (url, server) = serve_once(&program);
+    // The address names a DIFFERENT program: accepting it would run code the
+    // caller never asked for, which is the one thing a content address prevents.
+    let wrong = aura_realm::meta::code_hex(&aura_realm::meta::code_hash("print(2)\n"));
+    let decl = code_decl("swapped", &url, &wrong);
+
+    let incoming = aura_realm::dispatch::decls_of(&one(decl)).expect("decodes");
+    let err = match incoming
+        .into_iter()
+        .next()
+        .expect("one declaration")
+        .into_decl()
+        .await
+    {
+        Err(e) => e,
+        Ok(_) => panic!("the bytes are not the ones the address names"),
+    };
+    server.join().expect("server");
+    match err {
+        aura_realm::dispatch::DispatchError::Code { name, why } => {
+            assert_eq!(name, "swapped");
+            assert!(why.contains("not the code the address names"), "{why}");
+            assert!(why.contains(&wrong), "the refusal names what was expected: {why}");
+        }
+        other => panic!("expected a code refusal, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn a_declaration_carries_its_source_or_names_it_and_never_both() {
+    let program = b"print(1)\n".to_vec();
+    let sha = aura_realm::meta::code_hex(&aura_realm::meta::code_hash_bytes(&program));
+
+    // Neither: nothing to run.
+    let mut nothing = wire_decl("empty");
+    nothing.source = String::new();
+    let err = match aura_realm::dispatch::decls_of(&one(nothing))
+        .expect("decodes")
+        .into_iter()
+        .next()
+        .expect("one declaration")
+        .into_decl()
+        .await
+    {
+        Err(e) => e,
+        Ok(_) => panic!("neither source nor code"),
+    };
+    match err {
+        aura_realm::dispatch::DispatchError::Code { why, .. } => {
+            assert!(why.contains("no `source` and no `code`"), "{why}")
+        }
+        other => panic!("expected a code refusal, got {other}"),
+    }
+
+    // Both: one of them is a lie about the other, and which one wins would be
+    // a rule nobody can see.
+    let mut both = wire_decl("both");
+    both.code = Some(aura_booth::persist::CodeAddress {
+        url: "http://127.0.0.1:1/never-fetched".to_string(),
+        sha256: sha,
+    });
+    let err = match aura_realm::dispatch::decls_of(&one(both))
+        .expect("decodes")
+        .into_iter()
+        .next()
+        .expect("one declaration")
+        .into_decl()
+        .await
+    {
+        Err(e) => e,
+        Ok(_) => panic!("both source and code"),
+    };
+    match err {
+        aura_realm::dispatch::DispatchError::Code { why, .. } => {
+            assert!(why.contains("carries both"), "{why}")
+        }
+        other => panic!("expected a code refusal, got {other}"),
+    }
 }

@@ -253,6 +253,23 @@ impl Realm {
         self.persisted_schemas.get(type_name)
     }
 
+    /// A registered type as a job declaration (ADR-0056 §A0) — the door seeds a
+    /// job's realm with the deployment's own types, so a caller that merely
+    /// CALLS a mount does not ship that mount's definition in the envelope.
+    ///
+    /// The schema travels with it because the schema is part of what was
+    /// registered: without it the seeded type has no `ctx.store` plan and no
+    /// routes, which is a different type wearing the same name.
+    pub fn declaration(&self, name: &str) -> Option<crate::dispatch::BoothDecl> {
+        let booth = self.types.get(name)?;
+        Some(crate::dispatch::BoothDecl {
+            name: booth.name.clone(),
+            body: booth.body.clone(),
+            storage: self.schema_of(name).cloned().flatten(),
+            receives: booth.receives.clone(),
+        })
+    }
+
     pub fn booth_type(&self, name: &str) -> Option<&BoothType> {
         self.types.get(name)
     }

@@ -18,11 +18,34 @@ use serde::{Deserialize, Serialize};
 
 /// The persistable slice of an `BoothType`: script body + declared
 /// metadata. Rust-closure bodies are NOT persistable (compile-time).
+/// Where a booth's code can be fetched from, by content address (ADR-0027):
+/// the bytes live under their hash, and a fetch that disagrees with `sha256`
+/// is a different program than the one the job meant.
+///
+/// Declared here rather than borrowed from `effector_protocol` because this
+/// crate stays effector-free (ADR-0037 §2); `crate::Encoding` is the same
+/// ruling, and the wire values are the protocol's own (`url`, `sha256`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CodeAddress {
+    pub url: String,
+    pub sha256: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PersistedBooth {
     pub name: String,
     pub language: String,
+    /// The program itself. Empty is legal ONLY when `code` says where to fetch
+    /// it: the two are alternatives, and a declaration with neither is refused
+    /// by the door that tried to register it.
+    #[serde(default)]
     pub source: String,
+    /// Fetch the program instead of carrying it (ADR-0056 §A1). Both forms are
+    /// supported on purpose: a small script travels well inside the envelope,
+    /// and a body too large to attach — or one the caller never held — travels
+    /// as a reference.
+    #[serde(default)]
+    pub code: Option<CodeAddress>,
     /// Declared frame codec of the process carriers (ADR-0037 §2).
     pub encoding: crate::Encoding,
     /// Per-type idle TTL, seconds; absent = realm default.
@@ -57,6 +80,7 @@ impl PersistedBooth {
             name: booth.name.clone(),
             language: language.clone(),
             source: source.clone(),
+            code: None,
             encoding: *encoding,
             idle_ttl_secs: booth.idle_ttl.map(|d| d.as_secs()),
             max_exec_secs: booth.max_exec.map(|d| d.as_secs()),

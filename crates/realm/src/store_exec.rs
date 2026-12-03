@@ -744,11 +744,15 @@ impl PresetLogic {
 }
 
 impl ByteReduce for PresetLogic {
-    fn seed(&self) -> Vec<u8> {
-        match self.kind {
+    /// Fallible since okm 0d312693: a reduce's seed is the one thing the engine
+    /// cannot derive, so the trait now lets a reduce refuse instead of handing
+    /// back bytes it cannot vouch for. This one has a fixed answer per kind and
+    /// never refuses.
+    fn seed(&self) -> Result<Vec<u8>, String> {
+        Ok(match self.kind {
             PresetKind::Count | PresetKind::HighWater(_) => 0u64.to_be_bytes().to_vec(),
             PresetKind::LowWater(_) => u64::MAX.to_be_bytes().to_vec(),
-        }
+        })
     }
     fn fold(&self, acc: &mut Vec<u8>, _key: &Dict, document: &Dict) -> Result<(), String> {
         let mut cur = u64::from_be_bytes(acc.as_slice().try_into().unwrap_or([0u8; 8]));

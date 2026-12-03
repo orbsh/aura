@@ -139,7 +139,9 @@ async fn a_name_the_graph_lacks_reaches_the_booth_that_answers_it() {
         "ops": [{ "call": {
             "call_id": "step-0",
             "executor": "graph/singleton",
-            "entry": "execute",
+            // The carrier's answer node is the entry's name: this graph ends at
+            // `print` (bound.score's own shape), so that is what it answers.
+            "entry": "n",
             "language": "score",
             "args": {},
             "code": { "url": "", "sha256": "" }

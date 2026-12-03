@@ -82,3 +82,84 @@ async fn a_program_that_does_not_parse_asks_nothing() {
     // number; the bridge does not invent names for text it could not read.
     assert!(Realm::asks_of(&guard, &InstanceKey::Singleton, "this is not a graph").is_empty());
 }
+// ---------------------------------------------------------------------------
+// End to end: the graph runs, asks `recall`, and the booth answers (ADR-0055 §1)
+// ---------------------------------------------------------------------------
+
+/// `examples/bound.score` from score's own tree: the step the language lacks is
+/// `recall`, wired with the port `query`.
+const BOUND: &str = r#"hits = recall(query: "上周的预算")
+n = len(x: hits)
+n -> print"#;
+
+/// IGNORED, with the finding it produced (2026-12-03): the job runs, the op is
+/// routed to the booth, and the carrier refuses to start it with "language not
+/// resident-carried by this effector build: score" — while effector's
+/// `from_source` carries `score` unconditionally. So a seeded script body does
+/// not reach that constructor: the realm's spawn path is somewhere else. The
+/// test is kept as the probe for whoever follows that thread; unignore it when
+/// the score booth starts.
+#[ignore = "a seeded score body does not reach effector's from_source (see note)"]
+#[tokio::test]
+async fn a_name_the_graph_lacks_reaches_the_booth_that_answers_it() {
+    use aura_booth::Body;
+    use aura_realm::dispatch::{BoothDecl, DeclaredRegistrar, Dispatch};
+    use std::sync::{Arc, Mutex};
+
+    let set = RealmSet::with_mq(MqStore::mem());
+    let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+
+    // The booth the graph asks for. A Rust body is legitimate HERE and only
+    // here: an in-process caller linking a function (ADR-0044 — no wire form
+    // can carry it, so a deployment cannot ship one).
+    let heard = seen.clone();
+    let echo = BoothDecl::new(
+        "recall",
+        Body::Rust(Arc::new(move |_ctx, args: serde_json::Value| {
+            let heard = heard.clone();
+            Box::pin(async move {
+                heard.lock().expect("lock").push(args.clone());
+                Ok(serde_json::json!([1, 2, 3]))
+            })
+        })),
+    );
+
+    // The graph itself: a score body, seeded beside the booth it asks for.
+    let graph = BoothDecl::new(
+        "graph",
+        Body::Script {
+            language: "score".into(),
+            source: BOUND.to_string(),
+            encoding: Default::default(),
+        },
+    );
+
+    let job: effector_protocol::Job = serde_json::from_value(serde_json::json!({
+        "id": "bind-1",
+        "booth": "gravity/turn-1",
+        "ops": [{ "call": {
+            "call_id": "step-0",
+            "executor": "graph/singleton",
+            "entry": "execute",
+            "language": "score",
+            "args": {},
+            "code": { "url": "", "sha256": "" }
+        }}]
+    }))
+    .expect("a valid envelope");
+
+    let out = Dispatch::new(&set, &DeclaredRegistrar)
+        .with_seed(vec![echo, graph])
+        .run_attached(&job)
+        .await
+        .expect("the job runs");
+    assert!(format!("{out:?}").contains("Done"), "the job: {out:?}");
+
+    let heard = seen.lock().expect("lock");
+    assert_eq!(heard.len(), 1, "the graph asked once: {heard:?}");
+    assert_eq!(
+        heard[0],
+        serde_json::json!({ "query": "上周的预算" }),
+        "the argument is the port the graph wired"
+    );
+}

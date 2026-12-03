@@ -7,6 +7,10 @@ license.workspace = true
 [dependencies]
 aura-booth = { path = "../booth" }
 effector-runtime = { git = "https://github.com/orbsh/effector", branch = "main" }
+# score (ADR-0055 §1): a body written in the graph language asks the world for
+# names, and the realm turns each into a booth call. The parser and `needs` live
+# there — aura learns no tool vocabulary, only how to read the ask.
+score-core = { git = "https://github.com/orbsh/score", branch = "main" }
 effector-protocol = { git = "https://github.com/orbsh/effector", branch = "main" }
 okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }
 okm-value = { git = "https://github.com/orbsh/okm", branch = "main" }

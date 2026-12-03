@@ -197,11 +197,20 @@ impl Realm {
         // on one minted for a job. The key is present either way — a program that
         // writes `dispatch` in a job's realm gets the refusal, not "no method".
         door: Option<&std::sync::Arc<crate::dispatch::Door>>,
+        // ADR-0055 §1: the names a loaded program ASKS for, already resolved to
+        // the booth each one addresses. The caller resolves them because it is
+        // the side that holds the registry; this function only installs the
+        // entries. Empty for a body that asks nothing (every non-score
+        // language), which is why the parameter is a slice and not an Option.
+        asks: &[(String, aura_booth::InstanceId)],
     ) -> std::collections::BTreeMap<String, effector_runtime::carrier::HostFn> {
         use effector_runtime::carrier::HostFn;
 
         let dispatch = ctx.invoke_handle();
-        let handle = tokio::runtime::Handle::current();
+        // A second handle for the `asks` entries below: the first one is moved
+        // into the `invoke` closure, which is where the ctx surface keeps it.
+        let asks_dispatch = dispatch.clone();
+        let handle: tokio::runtime::Handle = tokio::runtime::Handle::current();
 
         let mut fns: std::collections::BTreeMap<String, HostFn> = Default::default();
         // ctx.self (ADR-0043 §2, ADR-0042): THIS activation's identity. A
@@ -570,6 +579,30 @@ impl Realm {
                     }) as HostFn,
                 );
             }
+        }
+        // The program's own names (ADR-0055 §1): one entry per name it asks
+        // for, each a call at the booth that name addresses. A name the ctx
+        // surface already answers is the ctx's — a program does not get to
+        // redefine `emit` by asking for it.
+        for (name, target) in asks {
+            if fns.contains_key(name) {
+                continue;
+            }
+            let rt = handle.clone();
+            let call = asks_dispatch.clone();
+            let target = target.clone();
+            fns.insert(
+                name.clone(),
+                Arc::new(move |arg: serde_json::Value| {
+                    // The program's `args` port, or `{}` when it wired none —
+                    // the same rule the score carrier applies (effector
+                    // ADR-0007 §3), so the two halves agree without a third
+                    // convention.
+                    let args = if arg.is_null() { serde_json::json!({}) } else { arg };
+                    rt.block_on(call(target.clone(), "execute", args))
+                        .map_err(|e| anyhow::anyhow!("{e}"))
+                }) as HostFn,
+            );
         }
         fns
     }

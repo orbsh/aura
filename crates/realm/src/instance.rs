@@ -747,6 +747,19 @@ impl Realm {
                     // plan carries its ns; the raw engine handle rides
                     // the mq clone the ctx already holds.
                     let wasm_raw = realm_plan.as_ref().map(|p| (p.ns, realm_mq.clone()));
+                    // ADR-0055 §1: what the program asks the world for, resolved
+                    // to the booth each name addresses. Only a score body has
+                    // such names; every other language resolves nothing and the
+                    // ctx surface is the whole bridge.
+                    let asks = if language == "score" {
+                        // The realm guard was dropped before this arm; the same
+                        // mutex answers a fresh look, and the answer is one map
+                        // read per name.
+                        let looked = self_arc.lock().await;
+                        Self::asks_of(&looked, &ctx.self_id.key, &source)
+                    } else {
+                        Vec::new()
+                    };
                     let fns = Self::host_bridge_for(
                         &ctx,
                         wasm_raw,
@@ -754,6 +767,7 @@ impl Realm {
                         &realm_timers,
                         &realm_stops,
                         door.as_ref(),
+                        &asks,
                     );
                     // Python injection slot (ADR-0037 4.16a): the byte
                     // face rides the SAME realm-mq handle the ctx
@@ -1009,6 +1023,62 @@ impl Realm {
     /// verbatim run_job Script-arm assembly, extracted): a hook-spawned
     /// executor must carry the SAME ctx face later deliveries
     /// reuse — the slot is shared.
+    /// Is there a live instance of `name` under this key? ADR-0055 §1's first
+    /// resolution step asks exactly this, and the answer is the map the realm
+    /// already keeps: an instance that was evicted is not a place a call lands.
+    pub fn keyed_instance(&self, name: &str, key: &aura_booth::InstanceKey) -> bool {
+        self.instances
+            .contains_key(&(name.to_string(), key.clone()))
+    }
+
+    /// The names a score program asks the world for, each resolved to the booth
+    /// it addresses (ADR-0055 §1).
+    ///
+    /// Resolution happens HERE, at instantiation, and never as a retry at call
+    /// time: a tool that ran and failed must not run a second time under another
+    /// key because the first happened to be empty.
+    ///
+    /// Step one is the caller's own key — a tool whose state belongs to this
+    /// conversation. A name with no instance there falls through to the
+    /// singleton, which is the stateless shape; a name that resolves to neither
+    /// is still addressed at the caller's key, so the failure happens where the
+    /// call fires, in the realm's words — the same stance the door takes on a
+    /// job (ADR-0056 §2), rather than a preflight that guessed.
+    pub fn asks_of(
+        realm: &crate::Realm,
+        caller_key: &aura_booth::InstanceKey,
+        source: &str,
+    ) -> Vec<(String, InstanceId)> {
+        let Ok(graph) = score_core::parser::parse(source) else {
+            // A program that does not parse has not asked for anything yet; the
+            // carrier will refuse it in its own words, with its own line number.
+            return Vec::new();
+        };
+        let mut names: Vec<String> = score_core::interface::needs(&graph)
+            .into_iter()
+            .map(|need| need.op)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+            .into_iter()
+            .map(|name| {
+                let key = if realm.keyed_instance(&name, caller_key) {
+                    caller_key.clone()
+                } else {
+                    aura_booth::InstanceKey::Singleton
+                };
+                (
+                    name.clone(),
+                    InstanceId {
+                        booth_type: name,
+                        key,
+                    },
+                )
+            })
+            .collect()
+    }
+
     fn delivery_bridge_for(
         &self,
         ctx: &aura_booth::Ctx,
@@ -1016,6 +1086,10 @@ impl Realm {
     ) -> Option<effector_runtime::carrier::HostBridge> {
         let realm_plan = self.plan_of(&id.booth_type).cloned();
         let wasm_raw = realm_plan.as_ref().map(|p| (p.ns, self.mq.clone()));
+        // A hook delivery reuses the slot the per-job arm built, so its bridge
+        // is the same bridge: the names are already entries in `self.asks` once
+        // the body asked them (ADR-0055 §1). Nothing new to resolve here.
+        let asks: Vec<(String, InstanceId)> = Vec::new();
         let fns = Self::host_bridge_for(
             ctx,
             wasm_raw,
@@ -1023,6 +1097,7 @@ impl Realm {
             &self.timers,
             &self.stops,
             self.door.as_ref(),
+            &asks,
         );
         // Same seam, same rule as the per-job arm: the store's error crosses
         // the byte face as its text, so the hook call itself carries it.

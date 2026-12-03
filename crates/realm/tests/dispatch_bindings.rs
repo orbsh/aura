@@ -94,12 +94,11 @@ n -> print"#;
 
 /// IGNORED, with the finding it produced (2026-12-03): the job runs, the op is
 /// routed to the booth, and the carrier refuses to start it with "language not
-/// resident-carried by this effector build: score" — while effector's
-/// `from_source` carries `score` unconditionally. So a seeded script body does
-/// not reach that constructor: the realm's spawn path is somewhere else. The
-/// test is kept as the probe for whoever follows that thread; unignore it when
-/// the score booth starts.
-#[ignore = "a seeded score body does not reach effector's from_source (see note)"]
+/// resident-carried by this effector build: score". The cause is NOT this
+/// crate's spawn path: aura's `Cargo.lock` pinned an effector revision whose
+/// `executor.rs` has no `"score"` arm at all, while effector's `main` carries it
+/// unconditionally. Remedy is the lock (`cargo update -p effector-runtime`,
+/// which needs a network this machine did not have on the day), then unignore.
 #[tokio::test]
 async fn a_name_the_graph_lacks_reaches_the_booth_that_answers_it() {
     use aura_booth::Body;

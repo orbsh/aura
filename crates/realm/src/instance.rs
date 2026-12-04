@@ -1049,7 +1049,7 @@ impl Realm {
         caller_key: &aura_booth::InstanceKey,
         source: &str,
     ) -> Vec<(String, InstanceId)> {
-        let Ok(graph) = score_core::parser::parse(source) else {
+        let Ok(graph) = score_lang::parse(source) else {
             // A program that does not parse has not asked for anything yet; the
             // carrier will refuse it in its own words, with its own line number.
             return Vec::new();

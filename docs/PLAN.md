@@ -57,6 +57,13 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] Phase 7 — Effector embedding, REMOTE ONLY (restated 2026-11-09) — ADR-0003
 - [x] Phase 8 — Prism hosting: prism keeps the WS gateway and reaches the realm directly (restated 2026-11-09) — ADR-0017
 
+## The door and the dispatch job — ADR-0051 … ADR-0057, decided 2026-12-02 … 2026-12-04
+
+- [x] ADR-0055 — the name is the address. `Instance::asks_of` (`crates/realm/src/instance.rs`) parses the program, takes `score::needs` and addresses each name: the caller's own key when that instance exists, the singleton otherwise. `host_bridge_for` installs one closure per entry with the program's `args` port or `{}`, and a name the ctx surface already answers stays the ctx's. The alias table the record punts on is that one function, not a separate mechanism
+- [x] ADR-0056 — `ctx.dispatch` on both faces: the bridge key for a body in this process, and `HostOp::Dispatch` for a body on another node (effector `a527926`). The resolver fills the submitting `booth` from the ROUTED instance and never from the payload, runs the door on a blocking thread because the door blocks by design, and a realm minted for a job carries no door and answers the same refusal string — `remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door` pins the wire half
+- [x] ADR-0057 — receives is a booth declaration: one `ReceiveDecl` carries the pattern, the key, the entry and the gate, and the engine ships no host-level subscription (§5 rules the gate is the venue's to honour; the engine only moves the flag onto the route)
+- [x] The score front end is its own crate (2026-12-04): `score-lang` parses and `score-core` keeps the graph, the tables and the run, so both the bridge builder here and effector's `score` carrier call `score_lang::parse`; `validate_with` takes `&mut Graph` at score's main
+
 ## The resource contract, inside the venue — 2026-11-09 … 2026-11-17
 
 - [x] `ctx.resource` closes inside ONE host call for code the venue contains, through the same `effector_runtime::resource::{ensure, sync}` a node runs; grants are rows (ns 36 grant, ns 38 credential), not config — the tenant is `Instance.owner`, never named by the script

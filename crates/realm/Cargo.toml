@@ -11,6 +11,9 @@ effector-runtime = { git = "https://github.com/orbsh/effector", branch = "main" 
 # names, and the realm turns each into a booth call. The parser and `needs` live
 # there — aura learns no tool vocabulary, only how to read the ask.
 score-core = { git = "https://github.com/orbsh/score", branch = "main" }
+# The front end is its own crate (score-lang); what a program needs of the world is
+# read here so the bridge can be built before the run starts.
+score-lang = { git = "https://github.com/orbsh/score", branch = "main" }
 effector-protocol = { git = "https://github.com/orbsh/effector", branch = "main" }
 okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }
 okm-value = { git = "https://github.com/orbsh/okm", branch = "main" }

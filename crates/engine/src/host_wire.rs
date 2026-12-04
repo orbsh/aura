@@ -125,6 +125,45 @@ pub async fn resolve_host_call(
                 .map(|_| serde_json::Value::Null)
                 .map_err(|e| e.to_string())
         }
+        // `ctx.dispatch` over the wire (ADR-0056): the same door the in-process arm
+        // reaches, with the same two rules, restated here because this side is where
+        // a remote booth's claim could otherwise be taken at face value.
+        //
+        // The submitting booth is filled from the ROUTED instance, never from the
+        // payload — a caller does not name whose state the results become.
+        // `Door::run` parks the calling thread (it is synchronous by design, §4), so
+        // it goes to a blocking thread: calling it here would block a runtime worker
+        // for the job's whole duration. A realm minted for a job carries no door, and
+        // the refusal is the same string the in-process face gives.
+        HostOp::Dispatch { job } => {
+            let door = {
+                let realm = realm.lock().await;
+                realm.door.clone()
+            }
+            .ok_or_else(|| {
+                "this realm was minted for a job and cannot dispatch".to_string()
+            })?;
+            let mut obj = job
+                .as_object()
+                .cloned()
+                .ok_or_else(|| "ctx.dispatch expects a job object".to_string())?;
+            obj.insert(
+                "booth".into(),
+                serde_json::Value::String(format!(
+                    "{}/{}",
+                    instance.booth_type,
+                    instance.key.render()
+                )),
+            );
+            let job: effector_protocol::Job =
+                serde_json::from_value(serde_json::Value::Object(obj))
+                    .map_err(|e| format!("ctx.dispatch: {e}"))?;
+            let joined = tokio::task::spawn_blocking(move || door.run(&job))
+                .await
+                .map_err(|e| format!("ctx.dispatch: the door's thread is gone: {e}"))?;
+            let outcome = joined.map_err(|e| format!("ctx.dispatch: {e:#}"))?;
+            outcome.to_json().map_err(|e| format!("ctx.dispatch: {e:#}"))
+        }
         // ADR-0016 §3b over the wire: the remote booth asks the control plane's wheel
         // for a wake. `at_ms` is a DELAY from now (the caller computes it, as on the
         // script face); `durable` picks the tier — a row in ns 27 outlives eviction

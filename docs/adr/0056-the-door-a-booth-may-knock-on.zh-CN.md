@@ -59,6 +59,7 @@ ctx.dispatch({ id, scope, ops, resources, placement })   ->  JobOutcome
 - **A1，代码按地址或内联。** `PersistedBooth` 多一个 `code: Option<CodeAddress{url, sha256}>`，`source` 变成"可为空"。两者只能有一个：都带的声明会让"哪个才是程序"变成一条看不见的规则，而字节与地址不符时它已经是另一个程序。
 - **A2，门去取。** `DeclIn::into_decl` 在工作线程上解析 `code`（`ureq`，`CODE_CAP` 与附件上限相同），字节的 sha256 与地址不符就拒绝——报文里带摊位名、URL、实际拿到的和期望的。内联代码不取件，所以两种形态都是一等公民，而不是一种从另一种里掉出来。
 - **C3，引擎打开的每个 realm 都有门。** 门在 `Engine::install_door` 里按 realm 造，`Engine::realm_named`（`register_in` / `call_in` / `emit_in` 按名打开 realm 的唯一入口）负责装上，于是"引擎让它可达的 realm 里的摊位能 dispatch"成了一条性质。一个 realm 一道门而不是一个共享句柄：门用调用者所在的 realm 给 job 的 realm 播种，共享句柄会让每个 job 都从最后安装的那个 realm 播种。直接在 `realm_set` 上打开的 realm 仍然没有门——那不是引擎让它可达。
+- **线上那一面（2026-12-04）**：`HostOp::Dispatch` 把同一个键送到体在别的节点上运行的摊位（effector `a527926`）——信封作为**数据**出门（job 有哪些字段是控制端的规则，不是节点的），resolver 在交给门之前用**被路由到的实例**填 `booth`，所以线上形态不会削弱 §1 的第一条。`Door::run` 按设计阻塞（§4），因此 resolver 让它在阻塞线程上跑，而不是占住一个 runtime worker。为 job 铸出的 realm 没有门，回的是同一句拒绝——这是两个面唯一不许有差别的地方。由 `crates/engine/tests/remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door` 锁住。
 - `JobOutcome::to_json` —— 加它是因为这个结果**根本过不了 JSON 边界**：`RealmId::Ephemeral(u128)` 超出 JSON 的数字宽度，于是桥说 id 自己的渲染（`ephemeral:0197…`），与日志行里那句相同。
 
 ## 测试

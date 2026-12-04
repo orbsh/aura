@@ -480,3 +480,100 @@ def consume(args):
     );
     effector.abort();
 }
+
+
+/// `ctx.dispatch` over the wire (effector `HostOp::Dispatch`, aura ADR-0056): the
+/// program on the node assembles the envelope, the control plane's door fills the
+/// submitting booth, runs the job in a temporary realm, and the outcome is the
+/// host call's answer.
+///
+/// The target is a type the HOME realm already declares, which is the seeding rule
+/// (§1): a caller submits `echo/` without shipping echo's definition back.
+#[tokio::test]
+async fn a_remote_booth_dispatches_a_job_through_the_door() {
+    const SRC: &str = r#"
+(define (go args)
+  (ctx.dispatch
+    (hash "id" "wire-job"
+          "ops" (list (hash "call" (hash "call_id" "c1"
+                                        "executor" "echo/"
+                                        "entry" "execute"
+                                        "language" "steel"
+                                        "args" (hash "v" 7)
+                                        "code" (hash "url" "" "sha256" "")))))))
+"#;
+    let http_port = serve_code_source(SRC);
+    let engine = Engine::start(&aura_config::EngineConfig {
+        code_base_url: Some(format!("http://127.0.0.1:{http_port}")),
+        ..Default::default()
+    })
+    .await
+    .expect("engine boot");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(effectors::serve_effectors_listener(
+        engine.realm.clone(),
+        listener,
+    ));
+
+    engine
+        .register(BoothType::script(
+            "echo",
+            "steel",
+            r#"(define (execute args) args)"#,
+        ))
+        .await
+        .unwrap();
+
+    engine
+        .register(BoothType {
+            name: "wire-dispatcher".into(),
+            body: Body::Remote {
+                encoding: aura_booth::Encoding::Json,
+                node_alias: "test-node".into(),
+                language: "steel".into(),
+                source: SRC.into(),
+                requires: Some(aura_booth::Requires::Host),
+            },
+            idle_ttl: Some(Duration::from_secs(60)),
+            max_exec: None,
+            hooks: BTreeMap::new(),
+            receives: vec![],
+            concurrency: aura_booth::Concurrency::Queued,
+        })
+        .await
+        .unwrap();
+
+    let config = effector_config_shim(port);
+    std::env::set_var("PROBE_E2E_CREDENTIAL", "tok");
+    let effector = tokio::spawn(effector_runtime::remote::run(config));
+    for _ in 0..50 {
+        if engine.realm_set.pool().contains("test-node") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let out = engine
+        .invoke(
+            InstanceId {
+                booth_type: "wire-dispatcher".into(),
+                key: InstanceKey::Named("k".into()),
+            },
+            "go",
+            serde_json::json!({}),
+        )
+        .await
+        .expect("the remote booth's dispatch answers");
+
+    // The door filled the submitter from the ROUTED instance, not the payload.
+    assert_eq!(out["booth"], "wire-dispatcher/k", "{out}");
+    // The job ran in a realm of its own and that realm is gone.
+    assert_eq!(out["destroyed"], true, "{out}");
+    // The op's answer is the echo booth's own reply.
+    assert_eq!(out["ops"][0]["result"]["result"], "done", "{out}");
+    assert_eq!(out["ops"][0]["result"]["value"], serde_json::json!({"v": 7}), "{out}");
+
+    effector.abort();
+}

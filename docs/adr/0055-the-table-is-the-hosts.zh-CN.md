@@ -65,7 +65,8 @@ for name in needs.iter().map(|n| &n.op) {
 ## 已落地 / 未做
 
 - **已落地**：`host_bridge_for` 里的 ctx 层；调用模型（`ctx.invoke`）；score 的 `needs`、`Interface` 与分层表；effector ADR-0007 的 `score` 载体——它把 `host_bridge_for` 注册的东西包成 `std` 之上的一层。
-- **待做**：`host_bridge_for` 里由 `needs` 驱动的这一层（今天桥只是一层 `*`，非 `std` 的名字都走同一条路）；对着 booth 注册表的 `address(name)`；`ctx.dispatch`（ADR-0056）——键已定、未实现，需要一个门上的句柄，而 realm 现在不持有它。
+- **此后落地（2026-12-04）**：由 `needs` 驱动的那一层。`Instance::asks_of`（`crates/realm/src/instance.rs`）解析程序、取 `score::needs`，为每个名字定址——调用方自己的键（当那个实例存在时），否则用单例；`host_bridge_for` 为每条装一个闭包（`crates/realm/src/ctx.rs`），参数是程序的 `args` 端口或 `{}`，而 ctx 面已经回答的名字跳过。`ctx.dispatch` 也已落地，两个面都在：进程内体的桥键，和别的节点上体的 `HostOp::Dispatch`（ADR-0056）。
+- **未做——也是别名表唯一可能待的地方**：`address(name)` 是 `asks_of` 里的内联规则，不是一张表。想让一个名字到达另一个名字的摊位的部署，改的就是那个函数；score、载体和桥键都不动，这正是这条裁决的要点——图是可移植的，部署决定名字到达什么。
 
 ## 测试
 

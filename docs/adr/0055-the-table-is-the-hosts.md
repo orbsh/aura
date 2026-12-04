@@ -67,7 +67,8 @@ A name that resolves to an address which turns out to be wrong at call time fail
 
 - **Landed:** the ctx layer in `host_bridge_for`; the call model (`ctx.invoke`); score's `needs`, `Interface` and the layered table; the `score` carrier (effector ADR-0007), which wraps whatever `host_bridge_for` registered as the top layer over `std`.
 - **Built since:** `ctx.dispatch` (ADR-0056) — the key, the door, and a door on every realm the engine opens.
-- **Not yet:** the `needs`-driven layer in `host_bridge_for` (today the bridge is one `*` layer, so every non-`std` name arrives the same way — the carrier's fallback already routes any name to the host's map, so what is missing is the entries, not the layering); `address(name)` against the booth registry.
+- **Built since (2026-12-04):** the `needs`-driven layer. `Instance::asks_of` (`crates/realm/src/instance.rs`) parses the program, takes `score::needs`, and addresses each name — the caller's own key when that instance exists, the singleton otherwise; `host_bridge_for` installs one closure per entry (`crates/realm/src/ctx.rs`), the program's `args` port or `{}`, and skips any name the ctx surface already answers. `ctx.dispatch` landed too, on both faces: the bridge key for a body in this process and `HostOp::Dispatch` for a body on another node (ADR-0056).
+- **Not yet — and the one place an alias table could live:** `address(name)` is the inline rule in `asks_of`, not a table. A deployment that wants a name to reach a booth of another name changes that function; score, the carrier and the bridge key stay as they are, which is the point of the ruling — the graph is portable, the deployment decides what a name reaches.
 - **Changed by the landing:** the bridge hands the ports across as one object, which is the shape `ctx.invoke` already takes (`invoke(type: "booth", key: "counter", handler: "bump")`), so a score program addresses a booth without aura translating names.
 
 ## Tests

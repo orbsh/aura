@@ -64,6 +64,18 @@ A booth emits with `ctx.emit(event, data)`; a host emits with `Engine::emit_in(r
 
 The `ui:` prefix in this family is a **marker, not a bypass**: every UI-facing emit starts with it so the venue can tell a page's own vocabulary from an internal event, and a wildcard route is how a subscriber takes the whole namespace without knowing its names in advance. It is still routed by the realm like any other event — nothing is intercepted before the realm sees it.
 
+### 5. Where the gate is honoured, and why not here
+
+`Route.auth` is written and never read: the only occurrences of it inside aura are the assignments at registration. What reads it is the venue (`crates/prism/src/lib.rs`'s `requires_auth`, one `matches()` lookup), because the sender the gate asks about is a field the venue writes into the envelope and the application reads out of it — aura carries it as opaque JSON, and `Realm::emit` has no parameter for a person at all.
+
+That is not an oversight, it is the boundary:
+
+- **Identity is the venue's fact.** It is derived from a connection (prism ADR-0018), and only the venue terminates connections. An engine that had a `Who` would have to answer questions it has no standing over — whether an instance may be per-user, who may read the dead-event ring — which is the ownership model ADR-0047 §4 refuses to invent.
+- **One venue per application.** One `Engine` holds one realm set: `main` plus the named realms (ADR-0050 §4), and a `NamedRealm` handle cannot reach across. prism works against `main` and mints no realm of its own; a job gets a temporary realm, which dies with it. A second venue for the same application would mean a second source of "which device is this", and a gate that answers differently depending on which venue saw the sender first.
+- **The one-venue shape is structural, not enforced.** The renderer's route is `Singleton` and the connection table is process-local, so a page's socket exists in exactly one process; nothing refuses a second instance against the same store (`prism`'s `boot_twice` test covers sequential boots, not mutual exclusion). Serving a page from a second venue would need a rendezvous outside the venue — a different design, not a second copy of this one.
+
+**Refused: enforcement inside the engine.** It is technically a small change — a `who: { device, user: Option<…> }` beside the payload, `route.auth && who.user.is_none()` skipping activation into the dead-event ring with a `DeadReason::Unauthenticated`, and three rules that are not small: the host ingress stamps it, a booth's `ctx.emit` **inherits** it and may not set it (otherwise any booth can claim a user and the gate is theatre), and frames crossing into a job's realm carry it (ADR-0051 §4) or every gated event becomes anonymous inside a job. The bill is an identity model in a layer that refuses one, an envelope that becomes engine-visible schema — where version skew shows up as a route that is silently ungated, not as an error — a delegation policy for graphs emitting inside a job, and timers that can no longer address gated routes at all. What it buys is uniformity (a second venue does not re-implement `requires_auth`), not safety: `Engine::emit_in` is an in-process API with full rights, so the gate only ever guards remote anonymous clients, which is the venue's work already.
+
 ## Consequences
 
 - **One table, one mechanism.** A deployment that wants to receive registers a type; the sugar and the literal write the same `receives` field, and `.gated()` edits the last entry of it. There is no second table to drift.
@@ -83,6 +95,8 @@ cargo test -p gravity-booth                          # the subscription chain, g
 
 - ADR-0012 — the router, and the dead-event ring for what no route matched.
 - ADR-0044 — the engine ships no in-process booth, so a Rust body is not a user surface and never crosses a wire.
+- ADR-0047 §4 — the realm invents no ownership model it cannot see.
+- ADR-0050 — the realm set, the `main` realm, and why a `NamedRealm` cannot reach across.
 - ADR-0051 — the boundary frames take when a realm belongs to a job.
 - ADR-0055 / ADR-0056 — the table a graph asks, and the door a booth may knock on.
 - prism ADR-0018 — devices, users, and why a booth cannot enumerate them.

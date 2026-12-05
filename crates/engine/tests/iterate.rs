@@ -356,3 +356,73 @@ async fn rust_body_iterate_is_error_value() {
     .unwrap_err();
     assert!(err.to_string().contains("not live"), "{err}");
 }
+
+// A score graph is a generator when it yields: score's `yield` is a tee (score
+// ADR-0016) — the value flows on AND leaves the run — so the carrier hands each
+// one out as a stream item and the graph's own answer ends the stream (effector
+// ADR-0007 §5). No feature gate: the score carrier is in-process Rust.
+#[tokio::test]
+async fn a_score_graph_streams_its_yields_and_ends_with_its_answer() {
+    let engine = Engine::start(&Default::default())
+        .await
+        .expect("engine boot");
+    engine
+        .register(BoothType::script(
+            "sc-prod",
+            "score",
+            "x = lit(value: 7)\ny = yield(v: x)\nout = id(v: y)\n",
+        ))
+        .await
+        .unwrap();
+    let realm = engine.realm.clone();
+
+    let start = aura_realm::Realm::iterate(
+        &realm,
+        aura_booth::IterateOp::Start {
+            target: InstanceId {
+                booth_type: "sc-prod".into(),
+                key: InstanceKey::Named("s1".into()),
+            },
+            handler: String::new(),
+            args: serde_json::json!({}),
+        },
+    )
+    .await
+    .unwrap()
+    .wait()
+    .await
+    .unwrap();
+    let aura_booth::call::Waited::Done(result) = start else {
+        panic!("iterate is hot-only");
+    };
+    let first = result.unwrap();
+    let env = aura_booth::Envelope::from_value(&first).unwrap();
+    assert!(!env.done, "the yield is an item, not the answer: {first}");
+    assert_eq!(env.item, Some(serde_json::json!(7)));
+    // A non-terminal Start names itself (ADR-0036 §4): carriers mint no ids.
+    let stream_id = first["stream_id"]
+        .as_str()
+        .expect("a live stream names itself")
+        .to_string();
+
+    let last = aura_realm::Realm::iterate(
+        &realm,
+        aura_booth::IterateOp::Next { stream_id },
+    )
+    .await
+    .unwrap()
+    .wait()
+    .await
+    .unwrap();
+    let aura_booth::call::Waited::Done(result) = last else {
+        panic!("iterate is hot-only");
+    };
+    let env = aura_booth::Envelope::from_value(&result.unwrap()).unwrap();
+    assert!(env.done, "the graph's answer ends the stream");
+    assert_eq!(env.value, Some(serde_json::json!(7)));
+    assert_eq!(
+        realm.lock().await.streams.len(),
+        0,
+        "the answer releases the stream registration"
+    );
+}

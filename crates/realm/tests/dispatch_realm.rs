@@ -631,3 +631,36 @@ async fn a_declaration_carries_its_source_or_names_it_and_never_both() {
         other => panic!("expected a code refusal, got {other}"),
     }
 }
+
+/// A carrier cannot answer a step that waits for a person, so it hands the whole run
+/// out as a journal (effector ADR-0007). This door reads that value and nothing more:
+/// the op answered, the realm is destroyed as always, and the journal leaves with the
+/// outcome — the one way a waiting run outlives its temporary realm (ADR-0051 §4)
+/// without giving run state a store of its own. Whoever dispatched holds it.
+#[test]
+fn a_run_that_stops_to_wait_leaves_as_a_journal_on_the_outcome() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let set = RealmSet::with_mq(MqStore::mem());
+        let parked = Body::Rust(Arc::new(|_ctx, _args: Value| {
+            Box::pin(async move {
+                Ok(json!({ "parked": { "tokens": [1], "journal": "AQID" } }))
+            })
+        }));
+        let decls = vec![BoothDecl::new("asker", parked)];
+        let out = Dispatch::new(&set, &DeclaredRegistrar)
+            .run(&job("asker/run-1", json!({})), &decls)
+            .await
+            .expect("the job runs");
+
+        assert!(out.destroyed, "the realm still dies: only the journal crosses");
+        assert_eq!(out.parked.len(), 1, "{:?}", out.parked);
+        assert_eq!(out.parked[0].op, 0);
+        assert_eq!(out.parked[0].tokens, vec![1]);
+        assert_eq!(out.parked[0].journal, "AQID");
+        // …and it is on the value a bridge answer carries, not only in Rust.
+        let value = out.to_json().expect("json");
+        assert_eq!(value["parked"][0]["journal"], "AQID");
+        assert_eq!(value["parked"][0]["tokens"][0], 1);
+    });
+}

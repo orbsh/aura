@@ -34,7 +34,7 @@ The declarations arrive with the submission, because they are not expected to ex
 
 3. **A temporary realm inherits its parent's node view and placement policy.** It can address the same nodes under the same labels; it cannot widen that set. Without this, "temporary" would be a way to escape placement rules — a job could ask for a laptop by asking for a realm that sees laptops.
 
-4. **Nothing in a temporary realm is persisted.** Its type registry is not written to `interface_schema`, its storage namespaces come from its own namespace band rather than rows that outlive the process, and its mq store is an engine of its own with no durability behind it (okm ADR-0072). The only thing that crosses the boundary is the frames the job produces, addressed to the booth that dispatched it.
+4. **Nothing in a temporary realm is persisted.** Its type registry is not written to `interface_schema`, its storage namespaces come from its own namespace band rather than rows that outlive the process, and its mq store is an engine of its own with no durability behind it (okm ADR-0072). The only things that cross the boundary are the frames the job produces, addressed to the booth that dispatched it, and the outcome — which may carry one thing a frame is not: the journal of a run that stopped to wait (below).
 
 5. **Destroy is the last step of the job, not a separate chore.** Instances, resident executors, streams and in-flight calls are dropped with the realm; there is nothing in storage to delete, because nothing was written. A crash mid-job leaves no definition behind — which is the property the register/run/delete sequence could not promise.
 
@@ -101,6 +101,30 @@ One-way is structural, not a rule: a job's realm receives frames only from its o
 
 The declarations ride the envelope: `Job::attachments` carries one opaque payload named `boothset` (effector ADR-0005 §attachments), and `Engine::dispatch(&job)` decodes it. That is the door — one door, so a job that arrived over a wire and a job composed in this process take the same path, and neither can hand a realm definitions the other could not. The wire form is `aura_booth::persist::PersistedBooth` (the record a registration already writes): name, language, source, codec, the `interface_schema` document, ttl, concurrency. There is no second declaration format, and the one body that cannot travel — `Body::Rust`, a linked function — is excluded by construction rather than by a rule someone has to remember. `BoothDecl` remains this crate's in-memory reading of §1 (`body` + `storage` + `receives`); `Dispatch::run(&job, &decls)` is the seam below the door, for a caller that already holds declarations.
 
+## Landed — a waiting run leaves as a journal (2026-12-04)
+
+A step in a `score` graph may be one that cannot answer yet: score's engine records a `Park`
+with a token it minted and waits (score ADR-0016). The carrier cannot hold that run — it
+keeps nothing between calls — so it hands the whole run out as a journal, which is score's
+own portable form for a run that is not at its start (`From(snapshot)`; effector ADR-0007):
+
+```
+{"parked": {"tokens": [1], "journal": "<base64>"}}
+{"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+```
+
+Dispatch reads that one shape and nothing more: `JobOutcome::parked` lists the runs that
+stopped, per op, carrying the journal out. The realm is destroyed exactly as before — §4 is
+not amended to keep a realm alive for a wait, and run state gets no store of its own, because
+the party that outlives the job is the booth that dispatched, and it already has somewhere to
+put a few kilobytes: the journal rides the outcome to it. The answer comes back the ordinary
+way — another dispatch whose op args carry `resume` — so answering a wait needs no new door,
+no resume primitive in the realm, and no extra word in the venue's protocol.
+
+What this does NOT do: it does not resume the run in the realm it started in (that realm is
+gone), and it does not decide who keeps the journal or for how long. Both are the caller's
+business, which is the point.
+
 ## Deferred
 
 Named so this record cannot be read as a promise larger than it is:
@@ -125,7 +149,7 @@ Run by the workspace suite (`cargo test --workspace`); named because each one is
 
 - `crates/engine/tests/dispatch_job.rs` — `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared` (order is the dependency, and `needs.store` is really granted), `skip_records_the_failure_and_carries_on`, `fail_stops_the_job_and_its_successors_are_reported_not_run`, `retry_two_runs_the_step_three_times_and_no_more`, `never_runs_exactly_once_even_when_a_later_step_fails`, `a_failing_never_step_is_one_attempt_and_is_not_retried`, `a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`, `needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`, `a_shared_scope_job_is_refused_by_name`. Every one of these runs through the engine's registration door, so the production path is what is exercised.
 - `crates/engine/tests/dispatch_job.rs` — `a_frame_a_job_emits_reaches_the_booth_that_dispatched_it` (a frame an op emits lands in the dispatcher's queue with its path, its event name and its payload), `a_job_with_no_channel_out_cannot_emit_at_all` (a temporary realm with no channel refuses the emit by name).
-- `crates/realm/tests/dispatch_realm.rs` — `a_job_leaves_the_parent_keyspace_byte_identical` (a real fjall keyspace swept before and after a job that registers a declaration with storage, writes through its plan and emits an event: the parent's STATE namespaces identical in keys and values, its queue plane gaining exactly one row — the frame — the emitted name still at depth 0, the realm gone from `live()`), `a_booths_realm_cannot_be_bound_to_the_parent_store` (both boundary-(a) refusals, by name), `a_realm_cannot_open_a_child_realm` (boundary (c), by name).
+- `crates/realm/tests/dispatch_realm.rs` — `a_job_leaves_the_parent_keyspace_byte_identical` (a real fjall keyspace swept before and after a job that registers a declaration with storage, writes through its plan and emits an event: the parent's STATE namespaces identical in keys and values, its queue plane gaining exactly one row — the frame — the emitted name still at depth 0, the realm gone from `live()`), `a_booths_realm_cannot_be_bound_to_the_parent_store` (both boundary-(a) refusals, by name), `a_realm_cannot_open_a_child_realm` (boundary (c), by name), `a_run_that_stops_to_wait_leaves_as_a_journal_on_the_outcome` (an op that answers `{"parked": …}`: the realm is still destroyed, and the journal, its tokens and its op index sit on the outcome and on the value a bridge answer carries).
 
 ## Still open
 

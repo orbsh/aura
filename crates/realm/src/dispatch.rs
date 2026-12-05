@@ -331,6 +331,27 @@ impl OpOutcome {
     }
 }
 
+/// A run that stopped on a step waiting for a person (score ADR-0016), as this door
+/// carries it out of the job.
+///
+/// The carrier hands the whole run out as a journal — score's own portable form for
+/// a run that is not at its start (effector ADR-0007). This door does not keep it:
+/// it rides the outcome to the booth that dispatched, which is the only party that
+/// outlives the temporary realm and has anywhere to put it. Keeping it here would
+/// mean either a realm that outlives its job (ADR-0051 §4 says it does not) or a
+/// second store for run state; the caller already has one.
+#[derive(Debug, Clone, Serialize)]
+pub struct Park {
+    /// The op that parked — the same index `OpOutcome::op` carries.
+    pub op: usize,
+    /// The steps waiting for an answer, by the token the engine minted.
+    pub tokens: Vec<u64>,
+    /// The run, as a journal (base64: bytes on a JSON wire). Whoever holds it can
+    /// resume the run anywhere, without this process and without the graph's
+    /// declaration.
+    pub journal: String,
+}
+
 /// The job's outcome, as a value: it exists whether the job succeeded or not,
 /// because the job ending is not the same event as the realm being destroyed.
 #[derive(Debug, Clone, Serialize)]
@@ -350,6 +371,9 @@ pub struct JobOutcome {
     /// record of what they were.
     pub nodes: Vec<String>,
     pub ops: Vec<OpOutcome>,
+    /// Runs that stopped to wait, taken out of the ops' values (a job that parks is
+    /// not a job that failed: every op answered, one of them answered with a run).
+    pub parked: Vec<Park>,
     /// True when the realm was destroyed. Always true on a returned outcome —
     /// a failed destroy is an error, not a field a caller has to check.
     pub destroyed: bool,
@@ -371,6 +395,9 @@ impl JobOutcome {
             "nodes": self.nodes,
             "ops": self.ops,
             "destroyed": self.destroyed,
+            // Only when there is one: a job that never waited says nothing, rather
+            // than carrying an empty list through every outcome on the wire.
+            "parked": self.parked,
         }))
     }
 
@@ -378,6 +405,39 @@ impl JobOutcome {
     pub fn succeeded(&self) -> bool {
         self.ops.iter().all(OpOutcome::succeeded)
     }
+}
+
+/// The parks among the ops' values.
+///
+/// A carrier that cannot answer says so as a VALUE (effector ADR-0007):
+/// `{"parked": {"tokens": [...], "journal": "<base64>"}}`. This door reads it and
+/// nothing else — it does not resume runs, does not check the journal, and does not
+/// care which op spoke, beyond saying where it was. An op that answered with some
+/// other object is just an op that answered.
+fn parks_of(ops: &[OpOutcome]) -> Vec<Park> {
+    let mut out = Vec::new();
+    for outcome in ops {
+        let OpResult::Done { value } = &outcome.result else {
+            continue;
+        };
+        let Some(park) = value.get("parked") else {
+            continue;
+        };
+        let Some(journal) = park.get("journal").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let tokens: Vec<u64> = park
+            .get("tokens")
+            .and_then(serde_json::Value::as_array)
+            .map(|list| list.iter().filter_map(serde_json::Value::as_u64).collect())
+            .unwrap_or_default();
+        out.push(Park {
+            op: outcome.op,
+            tokens,
+            journal: journal.to_string(),
+        });
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +1005,7 @@ impl<'a> Dispatch<'a> {
                 realm: eph.id,
                 nodes: reach.listing(&pool),
                 placement: job.placement.clone(),
+                parked: parks_of(&ops),
                 ops,
                 destroyed: true,
             }),

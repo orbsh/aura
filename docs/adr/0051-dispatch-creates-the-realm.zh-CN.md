@@ -34,7 +34,7 @@ struct BoothDecl {
 
 3. **临时 realm 继承父的节点视图与选点策略。** 它能在同样的标签下寻址同一批节点；它不能扩大那个集合。没有这一条，"临时"就成了绕开选点规则的通道 —— 一个 job 想要笔记本，只需要要一个"能看见笔记本的 realm"。
 
-4. **临时 realm 里没有任何东西被持久化。** 它的类型注册不写 `interface_schema`，它的存储命名空间来自它自己的命名空间段而不是活过进程的行，它的 mq 是一个背后没有持久性的独立引擎（okm ADR-0072）。跨越边界的只有 job 产出的帧，而且是发给派单那个摊位的。
+4. **临时 realm 里没有任何东西被持久化。** 它的类型注册不写 `interface_schema`，它的存储命名空间来自它自己的命名空间段而不是活过进程的行，它的 mq 是一个背后没有持久性的独立引擎（okm ADR-0072）。跨越边界的是两样：job 产出的帧（发给派单那个摊位），以及 job 结束时的结果——结果里可以带一样帧不是的东西：一个停下来等的 run 的日志（见下）。
 
 5. **销毁是 job 的最后一步，不是另一件杂务。** 实例、常驻执行器、流、在飞调用随 realm 一起丢弃；存储里没有东西可删，因为什么都没写。job 中途崩溃不会留下任何定义 —— 这正是"注册/执行/删除"三步给不了的保证。
 
@@ -101,6 +101,19 @@ Job 是另一条路，它只为一件事存在：**定义随工作一起到达�
 
 声明随信封一起到达：`Job::attachments` 里带一个不透明的载荷，名字是 `boothset`（effector ADR-0005 §attachments），`Engine::dispatch(&job)` 负责解码。这就是那道门 —— 只有一道，所以经网络到达的 job 与本进程里组合出的 job 走同一条路，谁也没法给 realm 塞另一个给不了的定义。线上形态是 `aura_booth::persist::PersistedBooth`（注册本来就要写的那条记录）：名字、语言、源码、编解码、那份 `interface_schema`、ttl、并发度。没有第二套声明格式，而唯一无法旅行的 body —— `Body::Rust`（链接进来的函数）—— 由构造排除，而不是靠一条要人记住的规则。`BoothDecl` 仍是本 crate 对 §1 的内存读法（`body` + `storage` + `receives`）；`Dispatch::run(&job, &decls)` 是门下面的接缝，给已经握着声明的调用方。
 
+## 已落地 —— 会等的 run 以日志出门（2026-12-04）
+
+`score` 图里的一步可能当场答不出来：score 的引擎记下一条带它自己铸的 token 的 `Park` 并等（score ADR-0016）。载体留不住这个 run —— 它两次调用之间不保留任何东西 —— 所以它把整次 run 作为日志交出去，那是 score 对「不在起点的 run」的便携形态（`From(snapshot)`；effector ADR-0007）：
+
+```
+{"parked": {"tokens": [1], "journal": "<base64>"}}
+{"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+```
+
+派单只认这一种形状、不多认：`JobOutcome::parked` 按 op 列出停下来的那些 run，把日志带出去。realm 照旧销毁 —— 没有为了等待把 §4 改成「realm 活着」，run 状态也没有自己的存储，因为活过这个 job 的是派单那个摊位，它本来就有地方放几 KB：日志随结果到它手里。答案从来路回去 —— 再派一次单，op 参数里带 `resume` —— 所以回答一次等待不需要新门、不需要 realm 里的 resume 原语、也不需要场地协议里多一个词。
+
+它**不**做的事：不在原 realm 里续跑那个 run（那个 realm 已经没了），也不决定日志归谁、留多久。两件都是调用方的事，而这正是重点。
+
 ## 推迟
 
 写明，免得这份记录被读成比它更大的承诺：
@@ -125,7 +138,7 @@ Job 是另一条路，它只为一件事存在：**定义随工作一起到达�
 
 - `crates/engine/tests/dispatch_job.rs` —— `a_job_runs_its_ops_in_order_and_needs_store_is_granted_when_declared`（顺序即依赖，且 `needs.store` 真的被授予）、`skip_records_the_failure_and_carries_on`、`fail_stops_the_job_and_its_successors_are_reported_not_run`、`retry_two_runs_the_step_three_times_and_no_more`、`never_runs_exactly_once_even_when_a_later_step_fails`、`a_failing_never_step_is_one_attempt_and_is_not_retried`、`a_job_naming_a_type_it_did_not_declare_fails_by_name_before_any_op_runs`、`needs_store_is_refused_before_any_op_runs_when_the_type_declared_no_storage`、`a_shared_scope_job_is_refused_by_name`。这些全部走引擎的注册门，所以被检验的是生产路径。
 - `crates/engine/tests/dispatch_job.rs` —— `a_frame_a_job_emits_reaches_the_booth_that_dispatched_it`（op 里 `ctx.emit` 的一帧落在派单者队列里，带路径、事件名与载荷）、`a_job_with_no_channel_out_cannot_emit_at_all`（没有通道的临时 realm 按名拒绝 emit）。
-- `crates/realm/tests/dispatch_realm.rs` —— `a_job_leaves_the_parent_keyspace_byte_identical`（真实 fjall 键空间在一个"注册带存储的声明、经计划写入、再 emit"的 job 前后各扫一遍：键**与**值都相同、realm 从 `live()` 消失、父的注册表与队列不受影响）、`a_booths_realm_cannot_be_bound_to_the_parent_store`（边界 (a) 的两个拒绝，按名）、`a_realm_cannot_open_a_child_realm`（边界 (c)，按名）。
+- `crates/realm/tests/dispatch_realm.rs` —— `a_job_leaves_the_parent_keyspace_byte_identical`（真实 fjall 键空间在一个"注册带存储的声明、经计划写入、再 emit"的 job 前后各扫一遍：键**与**值都相同、realm 从 `live()` 消失、父的注册表与队列不受影响）、`a_booths_realm_cannot_be_bound_to_the_parent_store`（边界 (a) 的两个拒绝，按名）、`a_realm_cannot_open_a_child_realm`（边界 (c)，按名）、`a_run_that_stops_to_wait_leaves_as_a_journal_on_the_outcome`（op 答 `{"parked": …}`：realm 仍然被销毁，而日志、token 与 op 序号出现在结果上，也出现在 bridge 回答携带的那个值上）。
 
 ## 仍待定
 

@@ -158,12 +158,12 @@ async fn a_deadline_tells_the_node_to_stop() {
     assert!(text.contains("without progress"), "{text}");
 
     // The node was TOLD, and this is the observable half: the caller's wait never touches
-    // `pending_remote` — only the dispatch's own deadline arm clears it, and that arm raises the
+    // the pending table — only the dispatch's own deadline arm clears it, and that arm raises the
     // same `Frame::Interrupt` an operator's stop does. A caller-side abandonment would leave the
     // entry behind until the node answered.
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(
-        engine.realm.lock().await.pending_remote.len(),
+        engine.realm_set.pool().pending_len("test-node"),
         0,
         "the dispatch's deadline arm ran: it cleared the pending entry and sent the interrupt"
     );

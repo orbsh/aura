@@ -2,7 +2,14 @@
 //! eviction, timer glue, the evictor driver. Split out of lib.rs per
 //! ADR-0029.
 
-use super::{next_seq, Realm, RemotePending, SharedRealm};
+use super::{Realm, RemotePending, SharedRealm};
+
+/// The remote call counter, one per PROCESS.
+///
+/// The table that matches an answer to its call is shared by every realm in the engine, because
+/// the node's socket is one socket: a per-realm counter would let two realms both call a node
+/// `rp-1` and then each take the other's value.
+static REMOTE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use crate::mq::InstanceKey;
 use crate::DEFAULT_CURSOR_TTL;
 use crate::{event, mq, timer};
@@ -119,7 +126,6 @@ impl Realm {
             pool: crate::pool::NodePool::new(),
             reach: crate::pool::Reach::All,
             code_base_url: None,
-            pending_remote: HashMap::new(),
             streams: HashMap::new(),
             call_specs: HashMap::new(),
             pending_calls: HashMap::new(),
@@ -597,10 +603,14 @@ impl Realm {
                     }
                 };
                 let conn = conn.clone();
-                let call_id = format!("rp-{}", next_seq(&self_arc).await);
+                // Unique across the PROCESS, not just this realm: the table that correlates the
+                // answer is shared by every realm the engine has (the node's socket is one), so
+                // two realms counting from zero would answer each other's calls.
+                let call_id = format!("rp-{}", REMOTE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                self_arc.lock().await.pending_remote.insert(
-                    call_id.clone(),
+                pool.pend(
+                    &node_alias,
+                    &call_id,
                     RemotePending {
                         reply: tx,
                         instance: id.clone(),
@@ -670,7 +680,7 @@ impl Realm {
                                 // The pending entry belongs to a reply that is no
                                 // longer wanted; leaving it would be a leak with a
                                 // timeout attached.
-                                self_arc.lock().await.pending_remote.remove(&call_id);
+                                pool.forget(&node_alias, &call_id);
                                 Err(anyhow::Error::new(crate::stop::Interrupted))
                             }
                             // The deadline, raised HERE and not only in the caller's wait: the
@@ -682,7 +692,7 @@ impl Realm {
                                 let _ = conn.sender.send(effector_protocol::Frame::Interrupt {
                                     call_id: call_id.clone(),
                                 });
-                                self_arc.lock().await.pending_remote.remove(&call_id);
+                                pool.forget(&node_alias, &call_id);
                                 Err(anyhow::anyhow!(
                                     "call went {} without progress and the node was told to stop; \
                                      a transfer says it is alive (`Frame::Progress`), so this is a \

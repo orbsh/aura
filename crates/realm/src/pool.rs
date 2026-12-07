@@ -8,12 +8,12 @@
 //! creates in the same way those realms borrow the code base URL (boundary (d)).
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use effector_protocol::NodeClass;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ActuatorConn;
+use crate::{ActuatorConn, RemotePending};
 
 /// One connected node, as it described itself when it dialled.
 #[derive(Clone)]
@@ -71,6 +71,15 @@ pub struct Admitted {
 #[derive(Default)]
 pub struct NodePool {
     nodes: RwLock<HashMap<String, NodeRecord>>,
+    /// Calls a node has been handed and has not answered yet, per node: `alias` then `call_id`.
+    ///
+    /// It lives HERE, with the connection, and not in a realm. The answer comes back over the
+    /// node's socket carrying nothing but its `call_id`, so the table that correlates it is a
+    /// property of that socket — and one socket serves every realm in the engine. Kept per realm
+    /// instead, a call made from a realm minted for a job (ADR-0051) is answered into a table the
+    /// gateway never reads: the reply is dropped as unknown and the caller waits out its deadline
+    /// for a call the node already answered.
+    pending: Mutex<HashMap<String, HashMap<String, RemotePending>>>,
 }
 
 impl NodePool {
@@ -176,6 +185,80 @@ impl NodePool {
 
     pub fn contains(&self, alias: &str) -> bool {
         self.read().contains_key(alias)
+    }
+
+    /// Remember a call that went out to `alias`, so the gateway can hand its answer back.
+    pub fn pend(&self, alias: &str, call_id: &str, pending: RemotePending) {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+            .entry(alias.to_string())
+            .or_default()
+            .insert(call_id.to_string(), pending);
+    }
+
+    /// The answer arrived: take the entry (the call may be answered only once).
+    pub fn taken(&self, alias: &str, call_id: &str) -> Option<RemotePending> {
+        let mut all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let found = all.get_mut(alias)?.remove(call_id);
+        if all.get(alias).is_some_and(|held| held.is_empty()) {
+            all.remove(alias);
+        }
+        found
+    }
+
+    /// The caller gave up (deadline, stop): forget the entry so a late answer is dropped.
+    pub fn forget(&self, alias: &str, call_id: &str) {
+        let mut all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = all.get_mut(alias) {
+            held.remove(call_id);
+            if held.is_empty() {
+                all.remove(alias);
+            }
+        }
+    }
+
+    /// A node said the call is still moving (`Frame::Progress`): stamp its activity, and say
+    /// whether anyone is still waiting for it (an unknown call is one the caller gave up on).
+    pub fn touched(&self, alias: &str, call_id: &str) -> bool {
+        let all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        match all.get(alias).and_then(|held| held.get(call_id)) {
+            Some(pending) => {
+                pending
+                    .activity
+                    .store(crate::mq::now_ms(), std::sync::atomic::Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// What instance a call belongs to, for the ctx-bridge frames the node sends while it runs
+    /// that call.
+    pub fn pending_instance(&self, alias: &str, call_id: &str) -> Option<crate::InstanceId> {
+        let all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(alias)
+            .and_then(|held| held.get(call_id))
+            .map(|pending| pending.instance.clone())
+    }
+
+    /// Whose account the call is running for (the plane answers a material ask from here).
+    pub fn pending_owner(&self, alias: &str, call_id: &str) -> Option<Option<String>> {
+        let all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(alias)
+            .and_then(|held| held.get(call_id))
+            .map(|pending| pending.owner.clone())
+    }
+
+    /// How many calls this node still owes an answer to (tests read it; the count is not policy).
+    pub fn pending_len(&self, alias: &str) -> usize {
+        let all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(alias).map(HashMap::len).unwrap_or(0)
+    }
+
+    /// The node is gone: its callers learn it here, by their senders being dropped, instead of
+    /// waiting out a deadline for an answer that can no longer arrive.
+    pub fn pending_drop(&self, alias: &str) {
+        let mut all = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        all.remove(alias);
     }
 
     /// Every alias, sorted: a listing that a caller can compare, not a hash order.

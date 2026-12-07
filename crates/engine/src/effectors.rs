@@ -80,14 +80,16 @@ async fn handle_connection(
         sender: tx.clone(),
         peer,
     };
+    // The pool, not the realm: a node is reachable from every realm the venue
+    // creates, and a job's realm is created after this line (ADR-0053). The
+    // handle is read out from under the lock and used after it — including by the
+    // reader loop below, which is the ONLY place a call's answer arrives and which
+    // must find the entry no matter which realm made the call.
+    let pool = {
+        let r = realm.lock().await;
+        r.pool.clone()
+    };
     {
-        // The pool, not the realm: a node is reachable from every realm the venue
-        // creates, and a job's realm is created after this line (ADR-0053). The
-        // handle is read out from under the lock and used after it.
-        let pool = {
-            let r = realm.lock().await;
-            r.pool.clone()
-        };
         let record = aura_realm::pool::NodeRecord {
             alias: node_alias.clone(),
             conn: entry.clone(),
@@ -166,16 +168,11 @@ async fn handle_connection(
             // frame is the one thing that turns silence into evidence. An unknown `call_id` is a
             // call the caller already gave up on — the report is dropped, like a late answer.
             Frame::Progress { call_id } => {
-                let realm = realm.lock().await;
-                if let Some(pending) = realm.pending_remote.get(&call_id) {
-                    pending
-                        .activity
-                        .store(aura_realm::mq::now_ms(), std::sync::atomic::Ordering::Relaxed);
-                }
+                // `false` = a call the caller already gave up on; the report is dropped with it.
+                pool.touched(&node_alias, &call_id);
             }
             Frame::Result(result) => {
-                let mut r = realm.lock().await;
-                if let Some(pending) = r.pending_remote.remove(&result.call_id) {
+                if let Some(pending) = pool.taken(&node_alias, &result.call_id) {
                     let _ = pending.reply.send(result.outcome);
                 }
                 // Unknown call_id: the caller timed out and was removed —
@@ -198,8 +195,8 @@ async fn handle_connection(
             }
             Frame::Host(HostFrame::Call(call)) => {
                 // Ctx bridge over the wire: resolve against the instance
-                // the enclosing remote call was routed to (looked up from
-                // pending_remote by the call_id the effector carries), then
+                // the enclosing remote call was routed to (looked up in the node's own
+                // pending table by the call_id the effector carries), then
                 // reply on this connection's writer. SPAWNED, never awaited
                 // inline: the resolution parks on a hot realm call whose
                 // Result frame can only be read by THIS loop, so a ctx
@@ -207,13 +204,11 @@ async fn handle_connection(
                 // this loop can deliver (self-deadlock to the deadline).
                 let realm = realm.clone();
                 let tx = tx.clone();
+                let pool = pool.clone();
+                let call_id = call.call_id.clone();
+                let alias = node_alias.clone();
                 tokio::spawn(async move {
-                    let instance = {
-                        let r = realm.lock().await;
-                        r.pending_remote
-                            .get(&call.call_id)
-                            .map(|p| p.instance.clone())
-                    };
+                    let instance = pool.pending_instance(&alias, &call_id);
                     let outcome = match instance {
                         Some(inst) => {
                             crate::host_wire::resolve_host_call(&realm, &inst, &call.op).await
@@ -263,7 +258,11 @@ impl Drop for PresenceGuard {
                 let r = realm.lock().await;
                 r.pool.clone()
             };
-            pool.remove(&alias, &channel);
+            if pool.remove(&alias, &channel) {
+                // The node is gone. Its callers hear it HERE, by their senders being dropped,
+                // rather than waiting out a deadline for an answer nothing can deliver.
+                pool.pending_drop(&alias);
+            }
         });
     }
 }

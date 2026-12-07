@@ -107,10 +107,10 @@ pub struct Realm {
     /// invoke replies. Streams die with the realm (eviction of the
     /// producer executor = failed pulls, per the ADR).
     pub streams: HashMap<String, StreamEntry>,
-    /// In-flight remote calls awaiting the effector's Result frame. The
-    /// instance id scopes the ctx-bridge host calls the effector makes while
-    /// executing this call (state fields are the instance's own).
-    pub pending_remote: HashMap<String, RemotePending>,
+    /// In-flight remote calls live with the CONNECTION, not here: see `pool::NodePool::pend`.
+    /// The answer arrives on the node's socket carrying only its `call_id`, and that socket
+    /// serves every realm in the engine — a per-realm table would drop the answers to calls
+    /// made from a realm minted for a job (ADR-0051), which is exactly what happened.
     /// Static call declarations per booth type (Phase 3.5). Defaults to
     /// hot + 30s when a type registers without a spec.
     call_specs: HashMap<String, CallSpec>,
@@ -299,13 +299,6 @@ pub struct ActuatorConn {
     pub peer: std::net::SocketAddr,
 }
 
-/// Next remote-call correlation id (realm-owned counter, taken under lock).
-pub(crate) async fn next_seq(self_arc: &SharedRealm) -> u64 {
-    let mut realm = self_arc.lock().await;
-    realm.call_seq += 1;
-    realm.call_seq
-}
-
 /// ADR-0048: the account follows the call. A turn is who the envelope says; when it invokes a
 /// mount, the mount is what dispatches to the node, so the account has to arrive there too — the
 /// plane answers a node's material ask from it. These tests sit on that seam. In-crate because the
@@ -410,11 +403,9 @@ async fn a_mount_inherits_the_account_of_the_turn_it_acts_for() {
     // anybody's key.
     let owner = {
         let r = realm.lock().await;
-        r.pending_remote
-            .get(&call.call_id)
-            .and_then(|p| p.owner.clone())
+        r.pool.pending_owner("node-1", &call.call_id)
     };
-    assert_eq!(owner.as_deref(), Some("alice"));
+    assert_eq!(owner.flatten().as_deref(), Some("alice"));
 
     dispatch.abort();
 }

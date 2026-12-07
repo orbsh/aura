@@ -790,6 +790,11 @@ async fn fetch_code(name: &str, code: aura_booth::persist::CodeAddress) -> Resul
 /// engine owns the set, and a doorway that pointed back at it would close the
 /// same loop from the other side.
 pub struct Door {
+    /// The runtime this door parks on. Captured where a runtime EXISTS (the door is built while
+    /// the engine installs it, from an async caller), because `run` is reached from threads that
+    /// have none: an induction carrier's reader thread is a plain thread, and asking IT for the
+    /// current handle is the panic this field exists to end ("there is no reactor running").
+    handle: tokio::runtime::Handle,
     set: Weak<RealmSet>,
     /// The realm this door is installed on — where the job's types are already
     /// declared. Weak for the same reason the set is: the realm OWNS this door.
@@ -804,6 +809,7 @@ impl Door {
         registrar: Arc<dyn Registrar>,
     ) -> Self {
         Self {
+            handle: tokio::runtime::Handle::current(),
             set: Arc::downgrade(set),
             home: Arc::downgrade(home),
             registrar,
@@ -817,7 +823,7 @@ impl Door {
         let set = self.set.upgrade().ok_or_else(|| {
             anyhow::anyhow!("the realm set this realm came from is gone")
         })?;
-        tokio::runtime::Handle::current().block_on(async {
+        self.handle.block_on(async {
             // The job's own envelope says what THIS job needs; the realm the
             // booth lives in already declares the deployment's types. Seeding
             // from it is what lets a caller submit `mount/<session>` without

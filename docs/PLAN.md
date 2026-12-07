@@ -64,6 +64,30 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] ADR-0057 — receives is a booth declaration: one `ReceiveDecl` carries the pattern, the key, the entry and the gate, and the engine ships no host-level subscription (§5 rules the gate is the venue's to honour; the engine only moves the flag onto the route)
 - [x] The score front end is its own crate (2026-12-04): `score-lang` parses and `score-core` keeps the graph, the tables and the run, so both the bridge builder here and effector's `score` carrier call `score_lang::parse`; `validate_with` takes `&mut Graph` at score's main
 
+## The transient tier — ADR-0058, decided 2026-12-07
+
+- [ ] A transient delivery class — `delivery: transient` on the receive declaration; the instance queue orders it; no MQData row, no cursor, no replay; a miss is counted and the dead ring may observe it
+- [ ] Session residency — `residency: session` on a booth type: the instance's own state is the session's and eviction loses it; declared collections stay durable; the registry shows the class, and an eviction test pins the loss
+- [ ] Fan-out stays the gateway's — aura grows no connection registry; a UI broadcast is an address prism resolves (`all` / `auth`) or N deliveries when each device's frame differs
+- [ ] Per-instance causal order; a bounded writer per connection that closes on overflow — no middle-drop, no automatic resync
+- [ ] Open — the MVVM API: slots, signals, views, and where the view function runs; the state's home follows the function's home
+
+## Routing and the MVVM scope — ADR-0059, decided 2026-12-07
+
+- [ ] The location fact — the client runtime reports `{path, query}` on connect and on popstate; the gateway puts it on the plane as `ui:location` (path in the payload, `device` stamped); a navigation intent is an ordinary event plus a server page turn, never a second verb
+- [ ] Name-opaque engine — nothing in the registry, the routes or the ctx surface learns `page` / `location`; the `ui:` spelling lives in the booth-side SDK only
+- [ ] `@page(path)` lowers to ONE receive (`on("ui:location", key="device")`) plus a page table at the declaring booth — not one receive per page (the carrier binds one handler per event name, and `@on` is activation-only)
+- [ ] A page is not its scope — the page holds path, layout and mounts; `@island` holds the state (a library scope keyed like `chat/row-42`, or a booth of its own); a path that stops matching unmounts its islands
+- [ ] The page owns mounting, unmounting and page-level policy — auth, layout order and the not-found view live at the page, not at an island and not at a global router
+
+## The claim index — ADR-0060, decided 2026-12-07
+
+- [ ] A page claims its paths — the declaring booth (the app booth, one instance per device) owns the table and the one `ui:location` door; one delivery per device per navigation, not one per island
+- [ ] The claims are declared — the schema carries the SDK-defined field (paths and the page each names); the engine stores it opaquely, and the index is a view built from declarations, never hand-written
+- [ ] The index answers two cold-path questions — what serves this path (a miss is 404), and whether two booths claimed one path; the page's island list is its own declaration, for diagnostics
+- [ ] Page-level auth is the page's (`@page(path, auth=True)`, checked before any island mounts); an island may still gate its own events
+- [ ] Open — the schema field's name and shape, who draws the not-found view, and the global router's trigger (composition across booths) and shape
+
 ## The resource contract, inside the venue — 2026-11-09 … 2026-11-17
 
 - [x] `ctx.resource` closes inside ONE host call for code the venue contains, through the same `effector_runtime::resource::{ensure, sync}` a node runs; grants are rows (ns 36 grant, ns 38 credential), not config — the tenant is `Instance.owner`, never named by the script

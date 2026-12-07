@@ -1,0 +1,60 @@
+# 0060 — a page claims its paths; the claim index answers, it does not route
+
+> **Languages:** [English](0060-the-claim-index.md) (primary) · [中文](0060-the-claim-index.zh-CN.md)
+
+**Status:** Accepted (2026-12-07). Not landed — composition settled; the MVVM API itself is still the open record.
+**Date:** 2026-12-07
+
+## Context
+
+ADR-0059 split the page from the island and gave the page its composition and its policy. One question remains: when `ui:location` says where the browser stands, which booth claims the path, and what does the venue answer when nobody does?
+
+Two shapes were expressible, and both are now wrong for the same reason:
+
+- **Per-island claims** made an island a routing unit. Islands are MVVM scopes, not pages; and it paid N deliveries per navigation per device and left page-level policy homeless — which 0059 has since given to the page.
+- **A central router** has a readable table and a home for policy, but the table has to know every booth, the router is a single point of failure and one more hop, and a page event emitted after the fact races a click that was already queued.
+
+With the page as the routing unit, a third shape is the natural one: the booth that declares the pages owns their table, and the venue's only view over the claims is an index for the questions the hot path never asks.
+
+## Decision
+
+**RULING — a page claims its paths; the booth that declares the pages owns the table; the claim index is derived from declarations and answers 404 and duplicate claims. No global router.**
+
+### 1. A page claims its paths
+
+The booth that declares the pages declares ONE door — `on("ui:location", key="device")` (ADR-0059 §3) — and holds the page table behind it. The fact reaches one instance per device, not every island; the page matches the path and mounts its islands. In the common shape that booth is the app booth, one instance per device. No island is a routing unit.
+
+### 2. The claims are declared, and the index is derived
+
+The claims ride the booth's own declaration: the interface schema carries an SDK-defined field (the paths this booth serves, and the page each one names). The engine stores the schema as opaque data and learns no route (ADR-0059 §2); the venue builds a view over the declarations — on demand or cached, both cold paths — and answers two questions:
+
+- **What serves this path?** A miss is a 404.
+- **Did two booths claim one path?** Reportable at registration; both cannot own it.
+
+The page's island list is the page's own declaration, kept for diagnostics — it is not a second routing table. The hot path never reads the index: a navigation reads the cached view at most once, an event never does.
+
+### 3. Page-level auth is the page's
+
+`@page(path, auth=True)` is checked where the page matches, before any island mounts. A page that requires a user refuses to mount and says so; the islands it would have mounted are not mounted. An island may still gate its own events (ADR-0057); it does not repeat the page's decision.
+
+### 4. No global router
+
+A page covers its own composition and policy. A router booth would only be needed for composition across booths — two deployments sharing a path set — or a venue-level policy that outlives a page. That is a later record; the SDK owns the lowering, and the two event sources must never run at once, or one navigation would mount twice.
+
+## Consequences
+
+- **Adding a page is a row in the declaring booth's table and a claim in its schema.** No manifest is edited.
+- **404 and duplicate claims read a derived view.** No hand-written table, no second truth about what the venue serves.
+- **Page-level policy has a home.** The page owns it, so the router is deferred rather than needed.
+- **The cost is one location delivery per device** to the declaring booth, plus the page's mounts (library scopes or island booths). Navigation is rare next to a frame, and the per-instance queue gives the fact and a click one order.
+- **The engine stays opaque.** The index's subject is the declaring booth; nothing in aura learns the spelling.
+
+## Not decided here
+
+- **The schema field's name and shape** (the SDK's vocabulary, not the engine's).
+- **Who draws the not-found view** — the page's booth or the shell.
+- **The global router** — its trigger (composition across booths), and its single-instance shape.
+
+## Landed
+
+Nothing yet.

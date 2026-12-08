@@ -705,3 +705,88 @@ async fn a_conditional_swaps_one_slot() {
     assert_eq!(ops[0]["slot"], slot, "the same region, the other branch");
     assert_eq!(ops[0]["data"]["source"]["default"], "no");
 }
+
+const OWNED_SCRIPT: &str = r#"
+show = signal(True)
+rows = signal([{"id": "a", "label": "one"}, {"id": "b", "label": "two"}])
+
+@island
+def panel(scope, props):
+    return frame(
+        when(show, text("yes"), otherwise=text("no")),
+        tiles(rows=rows, view=lambda row: entry(text(row["label"]), id=row["id"])),
+    )
+
+@page("/area")
+def area(where):
+    return [create(frame(mount(panel, key="k", props={})))]
+
+@page("/elsewhere")
+def elsewhere(where):
+    return [create(frame(text("moved on")))]
+"#;
+
+/// An island owns everything drawn under it, not just the slots it named itself: a conditional's
+/// region and a list's slot hang off the instance's prefix, so the ops name them that way — and a
+/// turn drops them the same way it drops the rest of that drawing.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn an_island_owns_the_region_and_the_list_it_draws() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_owned", "python", OWNED_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    let go = |path: &'static str| {
+        let realm = engine.realm.clone();
+        async move {
+            Realm::emit(
+                &realm,
+                None,
+                "ui:location",
+                json!({"device": "d1", "data": {"path": path}}),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    go("/area").await;
+    settle(&seen, 1).await;
+    let (region, list) = {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        let region = ops
+            .iter()
+            .find(|op| op["action"] == "set")
+            .and_then(|op| op["slot"].as_str())
+            .unwrap_or_else(|| panic!("a region set: {ops:?}"))
+            .to_string();
+        let list = ops
+            .iter()
+            .find(|op| op["action"] == "append")
+            .and_then(|op| op["slot"].as_str())
+            .unwrap_or_else(|| panic!("a list append: {ops:?}"))
+            .to_string();
+        (region, list)
+    };
+    let prefix = "__islands__.area.k.";
+    assert!(region.starts_with(prefix), "the region hangs off the instance: {region}");
+    assert!(list.starts_with(prefix), "so does the list: {list}");
+
+    go("/elsewhere").await;
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    let dropped: Vec<&str> = ops
+        .iter()
+        .filter(|op| op["action"] == "drop")
+        .filter_map(|op| op["slot"].as_str())
+        .collect();
+    assert!(
+        dropped.contains(&region.as_str()) && dropped.contains(&list.as_str()),
+        "the turn drops both, by the name the instance gave them: {ops:?}"
+    );
+}

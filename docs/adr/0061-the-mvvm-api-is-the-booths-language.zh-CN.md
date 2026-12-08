@@ -53,6 +53,6 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **落点（§2）。** `land(fn)` 登记一个由这次绘制产生的闭包并返回它的裸名，控件把它写进 `sink`；唯一一条通配地址（`<namespace>land.*`，瞬态，按 `device` 取实例键）在会话的落点表里找到它，答案发给点它的那块屏幕。翻页丢掉上一次绘制的落点、保留状态。通配声明现在带着自己的地址和它绑定的名字：模式就是一条普通的路由。测试：effector `py_page`、aura `page_door` 的落点用例。
 - **节点词汇（§4）。** 渲染端自己的节点形状做成构造器（`text`、`button`、`image`、`input`、`frame`、`panel`、`tiles`、`entry`……），逐个从 reflux 的参照 SDK 移植：一棵带 tag 的树、缺就整个键缺（而不是 null）、`source=`/`sink=` 折进 wire 的通道形状。`sink=` 接落点名或可调用对象（现场变成落点名）。测试：effector `py_nodes`、aura `page_door`（页面用构造器画）。
 - **令牌通道（§4）。** 每个构造器都收 `variant=`，表本身是场地事实——`venue["tokens"]`，与命名空间同一条通道。prism 声明这张表（`ui::tokens`），列的就是 fluxen 样式表真正画得出来的词（`heading-1..3`、`muted`、`danger`、`is-card`；见那边的 ADR 0057），所以页面只说意图、永不写类串；未声明的名字在会话里当场失败并列出集合。测试：effector `py_nodes`、prism `venue_facts`、aura `venue_facts`。
-- **场地第一个页面（prism）。** 二进制自带一个页面摊位：`/hello` 是一条 claim、一道位置门和一棵帧树，文本变体取自场地的表。`pages::install` 在启动时对嵌入源码做一次 introspection——脚本摊位注册时不读 schema，所以加载不了的页面必须在这里失败，而不是等到第一次导航。测试：prism `page_app`。
+- **场地第一个页面（prism）。** 二进制自带一个页面摊位：`/hello` 是一条 claim、一道位置门和一棵帧树，文本变体取自场地的表。`pages::PAGES` 是唯一的一张表（摊位、语言、源码）——加一个页面就是加一行——`pages::install` 在启动时逐个源码做 introspection——脚本摊位注册时不读 schema，所以加载不了的页面必须在这里失败，而不是等到第一次导航。测试：prism `page_app`。
 - **岛屿作用域（§2，ADR-0059 §4）。** `@island` 标记组件、`mount(component, key=…)` 渲染一个实例；槽前缀是页面路径加上实例键（嵌套岛接在父岛名下），所以同一个组件挂两次不会共用槽。`dispose()` 终止这个实例的绘制，翻页时上一版绘制所挂的岛随之销毁——落点也是这么处理的。测试：effector `py_islands`、aura `page_door`（销毁的实例不再绘制，活着的仍写自己那个命名空间下的槽）。
 - **未落地：** 场地侧的 claim 索引（404/重复的派生视图）。

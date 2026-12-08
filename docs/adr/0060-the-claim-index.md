@@ -58,4 +58,5 @@ A page covers its own composition and policy. A router booth would only be neede
 ## Landed
 
 - **The declaration half.** `@page(path, auth=False)` records `{path, auth}` and the carrier puts the list in the schema as `claims`; the engine stores the field opaque. A second page on one path refuses to load — one path, one owner. Tests: effector `py_page`.
-- **Open:** the venue's derived index (what serves a path, a miss as 404, duplicate claims across booths). It waits for a claimant booth registered with the venue; the SDK side is the table the index would read.
+- **The derived index (prism).** `pages::Claims` is built at boot from the booths' declarations (`claims_of` on an introspected schema), with the venue's own shell claiming `/`; a second owner is a boot error naming both. A location naming a path nobody serves gets the venue's notice (`no page serves /x`) — the index answers, it does not route, and drawing a not-found view stays the page application's job. Tests: prism `page_app`.
+- **Open:** the not-found view itself (a frame the page application draws), and the global router's trigger.

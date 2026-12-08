@@ -76,7 +76,8 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] The venue's namespace reaches the carrier as a fact — the host supplies it; the SDK ships no baked default and a session without it fails loudly
 - [ ] A library in the booth's language over ctx — the core (`signal`/`computed`/`effect`/`batch`), the adapter's `.at(slot, view)` and its landings, the node vocabulary and the `variant=` token lane are landed
 - [x] The frame lowering, field level — a value node built from a signal keeps today's value in the wire shape and remembers the signal; one walk over the answered tree turns it into `(slot, JSON Pointer)` (no comparison: the compile pass knows the address), and a change emits ONE `patch` at that field, which the renderer applies in place — the subtree is not resent and its nodes keep focus/scroll/animation. A page turn drops the drawing's field bindings. effector `186e1a0`, aura `page_door`, fluxen `a_field_patch_rewrites_one_value_inside_the_layout`
-- [ ] The frame lowering, structure — a list view compiling to keyed `append`/`remove`/`move`, and the replace unit for a conditional chosen at compile time (a named slot), so no tree comparison is ever needed
+- [x] The frame lowering, structure: rows — `tiles(rows=signal, view=…)` is the list form; the venue names the slot, the draw pass appends one node per row BEFORE the tree that reads them, and a change emits `remove` for an id that left and `append` for one that arrived. A row that stayed is the node the renderer already drew. aura `rows_enter_and_leave_by_keyed_ops`
+- [ ] The frame lowering, structure: what is still open — a reorder compiled to `move`, the replace unit for a conditional (a named slot, chosen at build time), and the list slot's lifecycle (each drawing takes a fresh name, so a previous drawing's rows stay in the renderer's list map)
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07
 

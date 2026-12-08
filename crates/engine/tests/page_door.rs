@@ -364,3 +364,126 @@ async fn an_island_owns_its_slots_and_a_turn_ends_them() {
     assert_eq!(seen[2]["data"][0]["slot"], "__islands__.islands.row-1.count");
     assert_eq!(seen[2]["data"][0]["data"]["source"]["default"], "1");
 }
+
+const PATCH_SCRIPT: &str = r#"
+label = signal("a")
+
+@page("/patch")
+def patched(where):
+    return [create(frame(text(label)))]
+
+@on("ui:click", key="device")
+def bump(args):
+    label.value = "b"
+"#;
+
+/// Fine-grained update (the frame lowering's first half): a value node built from a signal is
+/// addressed by JSON Pointer when the drawing is compiled, so a change rewrites THAT field — the
+/// subtree is not resent, and the renderer keeps the nodes it already has.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_signal_in_a_drawn_field_patches_that_field_alone() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_patch", "python", PATCH_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/patch"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        assert_eq!(ops[0]["action"], "create");
+        assert_eq!(ops[0]["data"]["children"][0]["source"]["default"], "a");
+    }
+
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    assert_eq!(ops.len(), 1, "one field, one op: {ops:?}");
+    assert_eq!(ops[0]["action"], "patch");
+    assert_eq!(ops[0]["slot"], "");
+    assert_eq!(ops[0]["path"], "/children/0/source/default");
+    assert_eq!(ops[0]["op"], "replace");
+    assert_eq!(ops[0]["value"], "b");
+}
+
+const ROWS_SCRIPT: &str = r#"
+rows = signal([{"id": "a", "label": "one"}, {"id": "b", "label": "two"}])
+
+@page("/rows")
+def listing(where):
+    return [create(frame(tiles(rows=rows, view=lambda row: entry(text(row["label"]), id=row["id"]))))]
+
+@on("ui:click", key="device")
+def swap(args):
+    rows.value = [{"id": "b", "label": "two"}, {"id": "c", "label": "three"}]
+"#;
+
+/// Structural lowering (the frame lowering's second half), first shape: rows enter and leave by
+/// keyed ops — `append` names the node, `remove` names the id — so a row that stayed is the node
+/// the renderer already drew, and only the rows that changed travel.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn rows_enter_and_leave_by_keyed_ops() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_rows", "python", ROWS_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/rows"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    let slot;
+    {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        assert_eq!(ops.len(), 3, "two rows then the tree: {ops:?}");
+        assert_eq!(ops[0]["action"], "append");
+        assert_eq!(ops[0]["data"]["id"], "a");
+        assert_eq!(ops[1]["action"], "append");
+        assert_eq!(ops[1]["data"]["id"], "b");
+        assert_eq!(ops[2]["action"], "create");
+        slot = ops[2]["data"]["children"][0]["source"]["slot"]
+            .as_str()
+            .expect("the tiles reads a list slot")
+            .to_string();
+        assert_eq!(ops[0]["slot"], slot, "the rows went into the slot the tree reads");
+    }
+
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    assert_eq!(ops.len(), 2, "one row left, one arrived: {ops:?}");
+    assert_eq!(ops[0]["action"], "remove");
+    assert_eq!(ops[0]["id"], "a");
+    assert_eq!(ops[0]["slot"], slot);
+    assert_eq!(ops[1]["action"], "append");
+    assert_eq!(ops[1]["data"]["id"], "c");
+    assert_eq!(ops[1]["slot"], slot);
+}

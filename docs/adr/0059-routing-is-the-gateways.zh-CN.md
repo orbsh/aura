@@ -56,4 +56,4 @@ aura 里没有任何东西认识 `page` 或 `location` 这个词：注册表不�
 
 ## 已落地
 
-- 位置事实（2026-12-08）：prism 自己的页面在每次 socket 打开（含重连）和 `popstate` 时上行 `{path, query}`，走普通上行；网关加 `ui:` 前缀并盖 `device`，成为 `ui:location`。已用浏览器对运行中的 venue 验证（连接、popstate、查询串里的 token 已剥掉）。摊位侧的 receive、页表与服务端翻页尚未写。
+- 位置事实（2026-12-08）：prism 自己的页面在每次 socket 打开（含重连）和 `popstate` 时上行 `{path, query}`，走普通上行；网关加 `ui:` 前缀并盖 `device`，成为 `ui:location`。已用浏览器对运行中的 venue 验证（连接、popstate、查询串里的 token 已剥掉）。摊位侧 2026-12-08 跟上（ADR-0061）：摊位的 SDK 里有页门与页表，以及岛屿作用域——`@island` 标记组件、`mount(component, key=...)` 在「页面路径 + 键」的前缀下渲染一个实例、`dispose()` 终止它的绘制，翻页时上一版绘制所挂的岛随之销毁。测试：effector `py_islands`、aura `page_door`。

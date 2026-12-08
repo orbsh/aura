@@ -15,7 +15,7 @@ use serde_json::json;
 const SCRIPT: &str = r#"
 @page("/chat")
 def chat(where):
-    return [set("counter.count", {"type": "text", "text": where.get("path")})]
+    return [set("counter.count", text(where.get("path")))]
 "#;
 
 fn sink(event: &str, seen: Arc<Mutex<Vec<serde_json::Value>>>) -> BoothType {
@@ -91,16 +91,16 @@ async fn a_location_lands_on_the_page_and_its_answer_is_addressed_back() {
     let frames = answer["data"].as_array().expect("an action list");
     assert_eq!(frames[0]["action"], "set");
     assert_eq!(frames[0]["slot"], "counter.count");
-    assert_eq!(frames[0]["data"]["text"], "/chat");
+    assert_eq!(frames[0]["data"]["source"]["default"], "/chat");
 }
 
 const SIGNAL_SCRIPT: &str = r#"
 count = signal(0)
-count.at("counter.count", lambda v: {"type": "text", "text": str(v)})
+count.at("counter.count", lambda v: text(str(v)))
 
 @page("/chat")
 def chat(where):
-    return [set("chat.title", {"type": "text", "text": "hi"})]
+    return [set("chat.title", text("hi"))]
 
 @on("ui:click", key="device")
 def clicked(args):
@@ -138,7 +138,7 @@ async fn a_signal_draws_on_open_and_again_when_it_changes() {
         assert!(
             frames
                 .iter()
-                .any(|f| f["slot"] == "counter.count" && f["data"]["text"] == "0"),
+                .any(|f| f["slot"] == "counter.count" && f["data"]["source"]["default"] == "0"),
             "the bound signal draws on open: {frames:?}"
         );
     }
@@ -161,15 +161,15 @@ async fn a_signal_draws_on_open_and_again_when_it_changes() {
             "a change redraws only what changed: {frames:?}"
         );
         assert_eq!(frames[0]["slot"], "counter.count");
-        assert_eq!(frames[0]["data"]["text"], "1");
+        assert_eq!(frames[0]["data"]["source"]["default"], "1");
     }
 }
 
 const LANDING_SCRIPT: &str = r#"
 @page("/list")
 def listing(where):
-    name = land(lambda value: [set("list.echo", {"type": "text", "text": str(value)})])
-    return [set("list.n", {"type": "text", "text": name})]
+    name = land(lambda value: [set("list.echo", text(str(value)))])
+    return [set("list.n", text(name))]
 "#;
 
 #[cfg(feature = "python")]
@@ -199,7 +199,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
         assert!(
             frames
                 .iter()
-                .any(|f| f["slot"] == "list.n" && f["data"]["text"] == "land.1"),
+                .any(|f| f["slot"] == "list.n" && f["data"]["source"]["default"] == "land.1"),
             "the page drew the landing's name: {frames:?}"
         );
     }
@@ -218,7 +218,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
         let seen = seen.lock().unwrap();
         let frames = seen[1]["data"].as_array().expect("an action list");
         assert_eq!(frames[0]["slot"], "list.echo");
-        assert_eq!(frames[0]["data"]["text"], "x");
+        assert_eq!(frames[0]["data"]["source"]["default"], "x");
     }
 
     // A turn re-draws the page: the old landing is gone, the new one is live.
@@ -256,7 +256,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
     .unwrap();
     settle(&seen, 4).await;
     let seen = seen.lock().unwrap();
-    assert_eq!(seen[3]["data"][0]["data"]["text"], "fresh");
+    assert_eq!(seen[3]["data"][0]["data"]["source"]["default"], "fresh");
 }
 
 #[cfg(feature = "python")]

@@ -74,7 +74,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 ## The MVVM API — ADR-0061, decided 2026-12-08
 
 - [x] The venue's namespace reaches the carrier as a fact — the host supplies it; the SDK ships no baked default and a session without it fails loudly
-- [ ] A library in the booth's language over ctx — the core (`signal`/`computed`/`effect`/`batch`), the adapter's `.at(slot, view)` and its landings are landed; the node vocabulary is open
+- [ ] A library in the booth's language over ctx — the core (`signal`/`computed`/`effect`/`batch`), the adapter's `.at(slot, view)`, its landings and the node vocabulary are landed; the profile's token lane is open
 - [ ] The frame lowering — the eight `Content` operations and a page's answer path are landed; the compilation of a slot, a signal and a view onto them is open
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07

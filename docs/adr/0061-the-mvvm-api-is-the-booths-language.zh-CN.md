@@ -51,4 +51,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **帧的答案（§4，第一刀）。** 页面返回渲染端动作列表（`create`/`set`/`append`/`remove`/`move`/`patch`/`tmpl`/`empty`，在构建处校验形状），门把它发成 `<namespace>view`、地址是问它的那台设备；没有地址就不发——一个摊位的视图不会广播到全场屏幕。fluxen 的 `ui_core` 本来就能应用这些操作；在页面应用声明槽位之前，没人画它。测试：effector `py_frames`、aura `page_door`。
 - **核心（§2）。** `signal`（读即订阅、写即通知）、`computed`（源变则重算，值不同才往下传）、`effect`、`batch`——纯 Python 预置，不认识任何名字，所以不挂引擎也能验。适配层的 `Signal.at(slot, view)` 在页面打开时画一次、之后每次变化再画，地址是会话自己的设备；值相等什么都不画。测试：effector `py_core`、aura `page_door` 的信号用例。
 - **落点（§2）。** `land(fn)` 登记一个由这次绘制产生的闭包并返回它的裸名，控件把它写进 `sink`；唯一一条通配地址（`<namespace>land.*`，瞬态，按 `device` 取实例键）在会话的落点表里找到它，答案发给点它的那块屏幕。翻页丢掉上一次绘制的落点、保留状态。通配声明现在带着自己的地址和它绑定的名字：模式就是一条普通的路由。测试：effector `py_page`、aura `page_door` 的落点用例。
-- **未落地：** 场地侧的 claim 索引（SDK 已声明 claim）、一个摊位多页之间的槽名作用域、视图绘制所用的节点词汇。
+- **节点词汇（§4）。** 渲染端自己的节点形状做成构造器（`text`、`button`、`image`、`input`、`frame`、`panel`、`tiles`、`entry`……），逐个从 reflux 的参照 SDK 移植：一棵带 tag 的树、缺就整个键缺（而不是 null）、`source=`/`sink=` 折进 wire 的通道形状。`sink=` 接落点名或可调用对象（现场变成落点名）。测试：effector `py_nodes`、aura `page_door`（页面用构造器画）。
+- **未落地：** 场地侧的 claim 索引（SDK 已声明 claim）、一个摊位多页之间的槽名作用域、profile 的 `variant=` 令牌通道——类名是场地的样式表决定，不是 wire 的。

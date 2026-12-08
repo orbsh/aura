@@ -88,7 +88,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 ## The claim index — ADR-0060, decided 2026-12-07
 
 - [ ] A page claims its paths — the declaring booth (the app booth, one instance per device) owns the table and the one `ui:location` door; one delivery per device per navigation, not one per island
-- [ ] The claims are declared — the schema carries the SDK-defined field (paths and the page each names); the engine stores it opaquely, and the index is a view built from declarations, never hand-written
+- [ ] The claims are declared — the SDK writes `{path, auth}` into the schema as `claims` (a duplicate path refuses to load); the venue's derived view is open
 - [ ] The index answers two cold-path questions — what serves this path (a miss is 404), and whether two booths claimed one path; the page's island list is its own declaration, for diagnostics
 - [ ] Page-level auth is the page's (`@page(path, auth=True)`, checked before any island mounts); an island may still gate its own events
 - [ ] Open — the schema field's name and shape, who draws the not-found view, and the global router's trigger (composition across booths) and shape

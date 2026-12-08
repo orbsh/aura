@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0060-the-claim-index.md) (primary) · [中文](0060-the-claim-index.zh-CN.md)
 
-**Status:** Accepted (2026-12-07). Not landed — composition settled; the MVVM API itself is still the open record.
+**Status:** Accepted (2026-12-07). Partly landed — the declaration half; the venue's index is open.
 **Date:** 2026-12-07
 
 ## Context
@@ -57,4 +57,5 @@ A page covers its own composition and policy. A router booth would only be neede
 
 ## Landed
 
-Nothing yet.
+- **The declaration half.** `@page(path, auth=False)` records `{path, auth}` and the carrier puts the list in the schema as `claims`; the engine stores the field opaque. A second page on one path refuses to load — one path, one owner. Tests: effector `py_page`.
+- **Open:** the venue's derived index (what serves a path, a miss as 404, duplicate claims across booths). It waits for a claimant booth registered with the venue; the SDK side is the table the index would read.

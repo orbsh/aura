@@ -40,7 +40,8 @@ impl Engine {
                 mq,
                 config.code_base_url.clone(),
             )
-            .with_cursor_ttl(cursor_ttl),
+            .with_cursor_ttl(cursor_ttl)
+            .with_venue(config.venue.clone()),
         );
         // ADR-0050 §4: there is no unprefixed realm. `main` is an ordinary
         // persisted realm in the set — opened by name, prefixed by id like
@@ -288,9 +289,10 @@ impl Engine {
         // through a carrier would ask the body for facts it may not be able to answer yet.
         // Everything below (ttl, concurrency, receives, hooks) reads whichever schema won.
         let mut introspected: Option<serde_json::Value> = None;
+        let venue = { realm.lock().await.venue.clone() };
         let resolved = match declared {
             Some(schema) => Some(schema),
-            None => aura_realm::introspect_schema(&booth).await,
+            None => aura_realm::introspect_schema(&booth, venue.as_ref()).await,
         };
         if let Some(schema) = resolved {
             if booth.idle_ttl.is_none() {

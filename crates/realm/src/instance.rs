@@ -127,6 +127,7 @@ impl Realm {
             pool: crate::pool::NodePool::new(),
             reach: crate::pool::Reach::All,
             code_base_url: None,
+            venue: None,
             streams: HashMap::new(),
             call_specs: HashMap::new(),
             pending_calls: HashMap::new(),
@@ -546,6 +547,9 @@ impl Realm {
             .instances
             .get(&(id.booth_type.clone(), id.key.clone()))
             .and_then(|i| i.owner.clone());
+        // The venue's facts travel with the job (ADR-0061 §3): read while the realm is held,
+        // because the bridge below is built after the guard is dropped.
+        let venue = realm.venue.clone();
         drop(realm);
         // ADR-0047 stage two: every dispatch arms an interrupt slot, so the door has
         // something to notify. It is removed when this call ends — the guard drops
@@ -841,6 +845,9 @@ impl Realm {
                         storage,
                         // 字节载荷的汇点：没有就退回 `$cbor` 映射（carrier 的默认行为）。
                         emit_bytes: None,
+                        // The venue's own facts (ADR-0061 §3): opaque here, read by the
+                        // booth-side SDK in its language. The engine never interprets them.
+                        venue,
                     })
                 };
                 let instance_key = format!("{}/{}", id.booth_type, id.key);
@@ -1164,6 +1171,7 @@ impl Realm {
             functions: fns,
             storage,
             emit_bytes: None,
+            venue: self.venue.clone(),
         })
     }
 

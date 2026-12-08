@@ -136,7 +136,7 @@ def click(args):
         .await
         .expect("engine boot");
     let booth = BoothType::script("py_ui", "python", SCRIPT);
-    let schema = aura_realm::introspect_schema(&booth)
+    let schema = aura_realm::introspect_schema(&booth, None)
         .await
         .expect("the python carrier declares a schema");
     assert_eq!(

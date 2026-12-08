@@ -26,6 +26,10 @@ pub struct EngineConfig {
     /// denominator — its backlog is forfeit. One engine-wide value, never
     /// per-type; default 30 days (finite by design).
     pub cursor_ttl_secs: u64,
+    /// The venue's own facts (ADR-0061 §3), opaque to the engine: what the gateway declares
+    /// about itself (its UI namespace today) so a booth-side SDK can speak its names. The
+    /// carriers hand the blob to a booth's session; no route, registry or ctx surface reads it.
+    pub venue: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +54,7 @@ impl Default for EngineConfig {
             data_dir: None,
             code_base_url: None,
             cursor_ttl_secs: 30 * 24 * 3600,
+            venue: None,
         }
     }
 }
@@ -75,6 +80,9 @@ impl TryFrom<crate::kdl::RootConfig> for EngineConfig {
                 None => 30 * 24 * 3600,
                 Some(text) => parse_duration_secs(text)?,
             },
+            // A KDL deployment cannot declare the venue's facts: they belong to the EMBEDDER
+            // (the gateway that owns the engine), which sets them programmatically (ADR-0061 §3).
+            venue: None,
         })
     }
 }

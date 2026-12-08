@@ -31,7 +31,7 @@ async fn call(engine: &Engine, id: &InstanceId) -> serde_json::Value {
 async fn eviction_loses_the_session_state() {
     let engine = Engine::start(&Default::default()).await.unwrap();
     let booth = BoothType::script("sess", "steel", SESSION);
-    let schema = aura_realm::introspect_schema(&booth)
+    let schema = aura_realm::introspect_schema(&booth, None)
         .await
         .expect("the steel carrier declares a schema");
     assert_eq!(

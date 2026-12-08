@@ -15,4 +15,11 @@ impl Realm {
         self.cursor_ttl = ttl;
         self
     }
+
+    /// The venue's own facts (ADR-0061 §3), opaque to the realm: the carrier hands them to a
+    /// booth's session, and the booth-side SDK reads them. See [`Realm::venue`].
+    pub fn with_venue(mut self, venue: Option<serde_json::Value>) -> Self {
+        self.venue = venue;
+        self
+    }
 }

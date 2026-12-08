@@ -173,6 +173,9 @@ pub struct RealmSet {
     /// The cursor retention promise carried into every lazily created
     /// realm (ADR-0039 §2; one EngineConfig value, no per-realm choice).
     cursor_ttl: std::time::Duration,
+    /// The venue's own facts carried into every realm (ADR-0061 §3): opaque here, set by the
+    /// embedder, handed to carriers. One EngineConfig value, no per-realm choice.
+    venue: Option<serde_json::Value>,
     /// The venue's nodes (ADR-0053): one pool for every realm this set creates.
     pool: std::sync::Arc<crate::pool::NodePool>,
 }
@@ -199,6 +202,7 @@ impl RealmSet {
             root: mq,
             code_base_url,
             cursor_ttl: crate::DEFAULT_CURSOR_TTL,
+            venue: None,
             pool: crate::pool::NodePool::new(),
         }
     }
@@ -225,6 +229,13 @@ impl RealmSet {
 
     pub fn with_cursor_ttl(mut self, ttl: std::time::Duration) -> Self {
         self.cursor_ttl = ttl;
+        self
+    }
+
+    /// Carry the venue's own facts (ADR-0061 §3) into every realm this set creates: one
+    /// EngineConfig value, opaque to the realms, consumed only by the carriers a booth loads.
+    pub fn with_venue(mut self, venue: Option<serde_json::Value>) -> Self {
+        self.venue = venue;
         self
     }
 
@@ -268,6 +279,7 @@ impl RealmSet {
             let realm = crate::Realm::with_mq(id, store.clone())?
                 .with_code_base_url(self.code_base_url.clone())
                 .with_cursor_ttl(self.cursor_ttl)
+                .with_venue(self.venue.clone())
                 .shared_async()
                 .await?;
             let realm = self.adopt(realm).await;
@@ -322,6 +334,7 @@ impl RealmSet {
         let realm = crate::Realm::with_mq(id, store.clone())?
             .with_code_base_url(self.code_base_url.clone())
             .with_cursor_ttl(self.cursor_ttl)
+            .with_venue(self.venue.clone())
             .shared_async()
             .await?;
         let realm = self.adopt(realm).await;

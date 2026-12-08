@@ -114,6 +114,10 @@ pub struct Realm {
     /// None = remote types are undeliverable in this realm (the dispatch
     /// arm answers with an error value; in-process booths never read it).
     pub code_base_url: Option<String>,
+    /// The venue's own facts (ADR-0061 §3), opaque to this realm: the gateway declares what a
+    /// booth-side SDK must know (its UI namespace today) and the realm hands the blob to every
+    /// carrier it loads. The engine never reads it — no name, no prefix, no route looks here.
+    pub venue: Option<serde_json::Value>,
     /// Live iterate streams (ADR-0034 §2): stream_id -> the producer
     /// binding (target instance + handler + start args). A frame
     /// identity, no new machinery — Next/Dispose jobs resolve their
@@ -224,7 +228,10 @@ pub(crate) async fn dispatch_call(
 /// unit suffix ("300s" / "5m" / "2h"). Introspection failure or missing
 /// declaration = `None`, never a registration error — declaration is
 /// optional metadata.
-pub async fn introspect_schema(booth: &aura_booth::BoothType) -> Option<serde_json::Value> {
+pub async fn introspect_schema(
+    booth: &aura_booth::BoothType,
+    venue: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
     let aura_booth::Body::Script {
         language,
         source,
@@ -233,6 +240,9 @@ pub async fn introspect_schema(booth: &aura_booth::BoothType) -> Option<serde_js
     else {
         return None; // Rust types declare TTL via the builder
     };
+    // The venue's facts are the host's (ADR-0061 §3): a carrier whose SDK reads them at load
+    // must see them while the schema is assembled too — this loads the same module.
+    let venue = venue.cloned();
     let raw = tokio::task::spawn_blocking({
         let language = language.clone();
         let source = source.clone();
@@ -242,15 +252,23 @@ pub async fn introspect_schema(booth: &aura_booth::BoothType) -> Option<serde_js
         // throwaway child spawns in the DECLARED codec (a CBOR-declared
         // induction booth's schema frame round trip rides CBOR).
         let encoding = *encoding;
-        move || effector_runtime::carrier::introspect_encoded(&language, &source, encoding)
+        move || effector_runtime::carrier::introspect_encoded(
+            &language,
+            &source,
+            encoding,
+            venue.as_ref(),
+        )
     })
     .await;
     raw.ok()?.ok()
 }
 
 /// Extract `lifecycle.idle_ttl` from a script type's introspected schema.
-pub async fn introspect_idle_ttl(booth: &aura_booth::BoothType) -> Option<Duration> {
-    let result = introspect_schema(booth).await?;
+pub async fn introspect_idle_ttl(
+    booth: &aura_booth::BoothType,
+    venue: Option<&serde_json::Value>,
+) -> Option<Duration> {
+    let result = introspect_schema(booth, venue).await?;
     let ttl = result.get("lifecycle")?.get("idle_ttl")?;
     match ttl {
         serde_json::Value::Number(n) => n.as_u64().map(Duration::from_secs),

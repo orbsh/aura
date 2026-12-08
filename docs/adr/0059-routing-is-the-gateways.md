@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0059-routing-is-the-gateways.md) (primary) · [中文](0059-routing-is-the-gateways.zh-CN.md)
 
-**Status:** Accepted (2026-12-07). Not landed — this record fixes the boundary; the MVVM API itself is the next record.
+**Status:** Accepted (2026-12-07). Partly landed — the location fact is in place; the page table, the booth-side receive and the MVVM API are not.
 **Date:** 2026-12-07
 
 ## Context
@@ -56,4 +56,4 @@ When a path stops matching, the page unmounts its islands: the region is cleared
 
 ## Landed
 
-Nothing yet.
+- The location fact (2026-12-08): prism's own page reports `{path, query}` on every socket open (reconnects included) and on `popstate`, as an ordinary uplink; the venue prefixes it to `ui:location` and stamps `device`. Verified in a browser against a running venue (connect, popstate, and the query's token stripped). The booth-side receive, the page table and the server page turn are not written yet.

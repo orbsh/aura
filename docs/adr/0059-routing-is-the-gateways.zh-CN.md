@@ -2,7 +2,7 @@
 
 > **语言：** [English](0059-routing-is-the-gateways.md)（主） · [中文](0059-routing-is-the-gateways.zh-CN.md)
 
-**状态：** 已采纳（2026-12-07）。未落地——这份记录定下边界；MVVM API 本身是下一份记录。
+**状态：** 已采纳（2026-12-07）。部分落地——位置事实已就位；页表、摊位侧的 receive 与 MVVM API 尚未。
 **日期：** 2026-12-07
 
 ## 背景
@@ -56,4 +56,4 @@ aura 里没有任何东西认识 `page` 或 `location` 这个词：注册表不�
 
 ## 已落地
 
-还没有。
+- 位置事实（2026-12-08）：prism 自己的页面在每次 socket 打开（含重连）和 `popstate` 时上行 `{path, query}`，走普通上行；网关加 `ui:` 前缀并盖 `device`，成为 `ui:location`。已用浏览器对运行中的 venue 验证（连接、popstate、查询串里的 token 已剥掉）。摊位侧的 receive、页表与服务端翻页尚未写。

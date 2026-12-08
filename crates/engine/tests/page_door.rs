@@ -488,11 +488,12 @@ async fn rows_enter_and_leave_by_keyed_ops() {
     assert_eq!(ops[1]["slot"], slot);
 }
 
-/// A turn ends the previous drawing, rows included: the slot it appended into is read by a tree
-/// that is gone, so its rows are taken out by the id they carry — not left in the renderer's table.
+/// A turn ends the previous drawing, its slots included: the slot it appended into is read by a
+/// tree that is gone, so the NAME leaves the renderer's table (fluxen ADR 0058) — rows went with
+/// the tree, but the entry would otherwise stay for the whole session.
 #[cfg(feature = "python")]
 #[tokio::test]
-async fn a_turn_retracts_the_previous_drawings_rows() {
+async fn a_turn_drops_the_previous_drawings_slots() {
     let engine = Engine::start(&config()).await.unwrap();
     engine
         .register(BoothType::script("py_rows2", "python", ROWS_SCRIPT))
@@ -529,15 +530,13 @@ async fn a_turn_retracts_the_previous_drawings_rows() {
     settle(&seen, 2).await;
     let seen = seen.lock().unwrap();
     let ops = seen[1]["data"].as_array().expect("an action list");
-    assert_eq!(ops[0]["action"], "remove");
-    assert_eq!(ops[0]["slot"], first.0, "the rows leave the slot they were put in");
-    assert_eq!(ops[0]["id"], "a");
-    assert_eq!(ops[1]["action"], "remove");
-    assert_eq!(ops[1]["id"], "b");
-    assert_eq!(ops[2]["action"], "append", "then the new drawing fills its own: {ops:?}");
-    let second = ops[2]["slot"].as_str().unwrap();
+    assert_eq!(ops[0]["action"], "drop");
+    assert_eq!(ops[0]["slot"], first.0, "the slot it named leaves the table");
+    assert_eq!(ops[0]["kind"], "list");
+    assert_eq!(ops[1]["action"], "append", "then the new drawing fills its own: {ops:?}");
+    let second = ops[1]["slot"].as_str().unwrap();
     assert_ne!(second, first.0, "a drawing takes a name nothing else used");
-    assert_eq!(ops[4]["action"], "create");
-    assert_eq!(ops[4]["data"]["children"][0]["source"]["slot"], second);
+    assert_eq!(ops[3]["action"], "create");
+    assert_eq!(ops[3]["data"]["children"][0]["source"]["slot"], second);
     assert_eq!(first.1, "a");
 }

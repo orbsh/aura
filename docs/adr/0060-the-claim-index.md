@@ -51,8 +51,18 @@ A page covers its own composition and policy. A router booth would only be neede
 
 ## Not decided here
 
-- **The schema field's name and shape** (the SDK's vocabulary, not the engine's).
-- **The global router** — its trigger (composition across booths), and its single-instance shape.
+Two items that used to sit here are settled by what the code already does, and neither needs a new
+mechanism:
+
+- **The schema field is `claims`, shaped `[{path, auth}]`.** It is the SDK's vocabulary (the engine
+  never reads it); one entry per path, the booth named by the table it lives in, and `auth` is the
+  one policy bit the venue acts on. A booth that declares nothing claims nothing.
+- **There is no global router, at any trigger.** A location is a plane fact every subscribing booth
+  receives, and each booth's own door answers only for the paths it registered (aura
+  `page_door::a_path_the_booth_did_not_register_answers_nothing`). Composition across booths is the
+  SHELL's: its `regions` list names the booths and the boxes they draw into (prism `shell_frame`).
+  Adding a second dispatcher would be a second truth about who serves what — the index would answer
+  one thing and the router another.
 
 The not-found view used to sit here too; it is settled, and not by a vote: the shell is the
 operator's file (`shell::Shell`, drawn from a file the deployment writes), so the venue cannot put

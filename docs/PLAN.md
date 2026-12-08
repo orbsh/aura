@@ -97,7 +97,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] The claims are declared — the SDK writes `{path, auth}` into the schema as `claims` (a duplicate path refuses to load); prism derives `pages::Claims` at boot, the shell claims `/`, a duplicate owner is a boot error
 - [x] The index answers two cold-path questions — what serves this path (a miss is a notice `no page serves /x`), and whether two booths claimed one (a boot error naming both); drawing the not-found view is the page application's
 - [x] Page-level auth is the page's (`@page(path, auth=True)`) — the venue gates the navigation above the location fact, exactly as it gates an event's declaration: an anonymous device's `ui:location` never reaches the page (the platform gets `auth.required`, the person a notice). Nothing mounts, so nothing to check before an island; an island may still gate its own events
-- [ ] Open — the schema field's name and shape, and the global router's trigger (composition across booths) and shape
+- [x] The schema field is `claims` shaped `[{path, auth}]` (the SDK's word; the engine never reads it), and there is no global router at any trigger — a location is a plane fact, each booth's own door answers only for its paths, composition is the shell's `regions` (prism `shell_frame`). A second dispatcher would be a second truth about who serves what
 
 ## The resource contract, inside the venue — 2026-11-09 … 2026-11-17
 

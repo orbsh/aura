@@ -49,4 +49,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **场地事实（§3）。** `EngineConfig.venue` 到达每个 carrier（`HostBridge.venue`）与 introspection；会话把它绑成 `venue`，适配层在声明页面时读取它。prism 启动时声明 `{"ui": "ui:"}`。测试：effector `py_venue`、aura `venue_facts`。
 - **适配层的页门（§2）。** `@page("/chat")` 建立摊位自己的页表，只挂一条 receive——`<namespace>location`，按 `device` 取实例键，瞬态——按位置事实命中的页面调用；未登记路径什么都不跑；没有命名空间的页面在加载期带名字报错。测试：effector `py_page`、aura `page_door`。
 - **帧的答案（§4，第一刀）。** 页面返回渲染端动作列表（`create`/`set`/`append`/`remove`/`move`/`patch`/`tmpl`/`empty`，在构建处校验形状），门把它发成 `<namespace>view`、地址是问它的那台设备；没有地址就不发——一个摊位的视图不会广播到全场屏幕。fluxen 的 `ui_core` 本来就能应用这些操作；在页面应用声明槽位之前，没人画它。测试：effector `py_frames`、aura `page_door`。
-- **未落地：** MVVM 核心（状态、信号、视图、落点）、槽/信号/视图到这组操作的编译、claim 字段。
+- **核心（§2）。** `signal`（读即订阅、写即通知）、`computed`（源变则重算，值不同才往下传）、`effect`、`batch`——纯 Python 预置，不认识任何名字，所以不挂引擎也能验。适配层的 `Signal.at(slot, view)` 在页面打开时画一次、之后每次变化再画，地址是会话自己的设备；值相等什么都不画。测试：effector `py_core`、aura `page_door` 的信号用例。
+- **未落地：** 落点（画出来的控件被点后回答的那个闭包）、claim 字段、一个摊位多页之间的槽名作用域。

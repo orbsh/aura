@@ -94,6 +94,77 @@ async fn a_location_lands_on_the_page_and_its_answer_is_addressed_back() {
     assert_eq!(frames[0]["data"]["text"], "/chat");
 }
 
+const SIGNAL_SCRIPT: &str = r#"
+count = signal(0)
+count.at("counter.count", lambda v: {"type": "text", "text": str(v)})
+
+@page("/chat")
+def chat(where):
+    return [set("chat.title", {"type": "text", "text": "hi"})]
+
+@on("ui:click", key="device")
+def clicked(args):
+    count.value += 1
+"#;
+
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_signal_draws_on_open_and_again_when_it_changes() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_sig", "python", SIGNAL_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/chat"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0]["device"], "d1");
+        let frames = seen[0]["data"].as_array().expect("an action list");
+        assert!(
+            frames.iter().any(|f| f["slot"] == "chat.title"),
+            "the page's own op rides the same frame: {frames:?}"
+        );
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["slot"] == "counter.count" && f["data"]["text"] == "0"),
+            "the bound signal draws on open: {frames:?}"
+        );
+    }
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:click",
+        json!({"device": "d1", "data": {}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 2).await;
+    {
+        let seen = seen.lock().unwrap();
+        let frames = seen[1]["data"].as_array().expect("an action list");
+        assert_eq!(
+            frames.len(),
+            1,
+            "a change redraws only what changed: {frames:?}"
+        );
+        assert_eq!(frames[0]["slot"], "counter.count");
+        assert_eq!(frames[0]["data"]["text"], "1");
+    }
+}
+
 #[cfg(feature = "python")]
 #[tokio::test]
 async fn a_path_the_booth_did_not_register_answers_nothing() {

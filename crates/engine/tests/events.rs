@@ -871,6 +871,7 @@ async fn scan_route_fans_out_to_the_hit_rows() {
         },
         wildcard: false,
         auth: false,
+        delivery: aura_booth::Delivery::Durable,
     });
     engine.register(booth).await.unwrap();
 

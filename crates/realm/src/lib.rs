@@ -49,6 +49,16 @@ pub use realm_id::RealmId;
 /// Shared realm handle: the dispatcher closes over this.
 pub type SharedRealm = Arc<tokio::sync::Mutex<Realm>>;
 
+/// One transient delivery waiting on an instance's queue (ADR-0058 §1): the entry to call, the
+/// payload, the concrete event name, and who spoke. The worker runs these one at a time, so a
+/// transient delivery is ordered with the instance's other transient deliveries.
+pub(crate) struct TransientJob {
+    pub handler: String,
+    pub args: serde_json::Value,
+    pub event: String,
+    pub origin: Option<String>,
+}
+
 /// The default cursor retention promise (ADR-0039 §2): 30 days. Finite by
 /// design — "never" as a default would make unbounded queue growth the
 /// default, while the invariant "an instance may die" needs a bounded
@@ -83,6 +93,10 @@ pub struct Realm {
     pub cursor_ttl: Duration,
     /// Event routing: table + emit matching (Phase 3).
     pub router: event::EventRouter,
+    /// Per-instance transient queues (ADR-0058 §1): one sender per (type, key), created on the
+    /// first transient delivery and dropped with the instance (the worker's `recv` then ends).
+    /// The worker holds a Weak realm — the retain-cycle rule for anything outliving a job.
+    transient: HashMap<(String, aura_booth::InstanceKey), tokio::sync::mpsc::Sender<TransientJob>>,
     /// Resident script executors (Phase 2.6): per-instance VM/child, owned by
     /// the realm — executors die with the realm (test isolation) and hot
     /// type replacement can evict selectively.

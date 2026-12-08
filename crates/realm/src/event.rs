@@ -15,7 +15,7 @@
 
 use serde_json::Value;
 
-use aura_booth::RouteResolution;
+use aura_booth::{Delivery, RouteResolution};
 
 /// One registration: which booth type handles this event, and how the
 /// target instances resolve (the three Phase 4.13 shapes).
@@ -38,6 +38,10 @@ pub struct Route {
     /// parse). A booth-to-booth emit does not pass that entry, so it is not gated — the flag
     /// is a declaration about the edge, not an enforcement point inside the realm.
     pub auth: bool,
+    /// How a delivery to this route is kept (ADR-0058 §1): the emit path
+    /// reads it per target — a durable route writes the queue row, a
+    /// transient one hands the job straight to the instance.
+    pub delivery: Delivery,
 }
 
 /// Route table: exact map + wildcard prefixes (linear scan — wildcard
@@ -72,6 +76,7 @@ impl EventRouter {
             event: name,
             entry: None,
             auth: false,
+            delivery: Delivery::Durable,
         });
     }
 
@@ -96,6 +101,7 @@ impl EventRouter {
             event: name,
             entry: Some(entry.into()),
             auth: false,
+            delivery: Delivery::Durable,
         });
     }
 
@@ -120,6 +126,7 @@ impl EventRouter {
             event: name,
             entry: None,
             auth: false,
+            delivery: Delivery::Durable,
         });
     }
 
@@ -135,6 +142,7 @@ impl EventRouter {
                 event: pattern.to_string(),
                 entry: None,
                 auth: false,
+                delivery: Delivery::Durable,
             },
         ));
     }
@@ -155,6 +163,26 @@ impl EventRouter {
             for (p, route) in self.wildcard.iter_mut() {
                 if p == prefix && route.booth_type == booth_type {
                     route.auth = true;
+                }
+            }
+        }
+    }
+
+    /// Mark the route a declaration produced as transient: no MQData row, no cursor, no replay
+    /// (ADR-0058 §1). Called once at registration, exactly like `gated`.
+    pub fn transient(&mut self, event: &str, booth_type: &str) {
+        let mut marked = false;
+        if let Some(routes) = self.exact.get_mut(event) {
+            for route in routes.iter_mut().filter(|r| r.booth_type == booth_type) {
+                route.delivery = Delivery::Transient;
+                marked = true;
+            }
+        }
+        if !marked && event.ends_with('*') {
+            let prefix = event.trim_end_matches('*');
+            for (p, route) in self.wildcard.iter_mut() {
+                if p == prefix && route.booth_type == booth_type {
+                    route.delivery = Delivery::Transient;
                 }
             }
         }
@@ -230,6 +258,9 @@ pub enum DeadReason {
     /// is not there, or the call itself failed. The event reached its subscriber's queue and then
     /// stopped — which is invisible unless it is recorded here (ADR-0045's owed defect).
     DeliveryFailed,
+    /// A TRANSIENT delivery was shed (ADR-0058 §1): the instance's queue was full, and a fact
+    /// whose only meaning is now has no backlog to wait in. At-most-once, made observable.
+    Shed,
 }
 
 impl std::fmt::Display for DeadReason {
@@ -241,6 +272,7 @@ impl std::fmt::Display for DeadReason {
             DeadReason::BrokenRoute => "broken-route",
             DeadReason::AppendFailed => "append-failed",
             DeadReason::DeliveryFailed => "delivery-failed",
+            DeadReason::Shed => "shed",
         };
         f.write_str(s)
     }

@@ -376,6 +376,11 @@ impl Engine {
                     if spec.get("auth").and_then(serde_json::Value::as_bool) == Some(true) {
                         booth = booth.gated();
                     }
+                    // ADR-0058 §1: the delivery class rides the same declaration. A script's
+                    // `@on(..., transient=True)` reaches here as the spec's `transient` key.
+                    if spec.get("transient").and_then(serde_json::Value::as_bool) == Some(true) {
+                        booth = booth.transient();
+                    }
                 }
             }
             if let Some(wildcards) = schema.get("wildcard_receives").and_then(|w| w.as_array()) {
@@ -385,8 +390,8 @@ impl Engine {
                     // declaration, the bare pattern. Both name one route; the object is how a
                     // script's `(on "ui:*" (hash "auth" #t) h)` reaches here at all, since a
                     // string had nowhere to put the gate.
-                    let (pattern, auth) = match entry {
-                        serde_json::Value::String(p) => (p.as_str(), false),
+                    let (pattern, auth, transient) = match entry {
+                        serde_json::Value::String(p) => (p.as_str(), false, false),
                         serde_json::Value::Object(map) => {
                             let p = map.get("pattern").and_then(|p| p.as_str()).ok_or_else(|| {
                                 anyhow::anyhow!(
@@ -397,7 +402,11 @@ impl Engine {
                                 .get("auth")
                                 .and_then(serde_json::Value::as_bool)
                                 .unwrap_or(false);
-                            (p, auth)
+                            let transient = map
+                                .get("transient")
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(false);
+                            (p, auth, transient)
                         }
                         _ => anyhow::bail!(
                             "wildcard_receives[{i}]: a pattern string, or an object with `pattern`"
@@ -406,6 +415,9 @@ impl Engine {
                     booth = booth.on_wildcard(pattern);
                     if auth {
                         booth = booth.gated();
+                    }
+                    if transient {
+                        booth = booth.transient();
                     }
                 }
             }

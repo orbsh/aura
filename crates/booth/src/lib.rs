@@ -164,6 +164,24 @@ impl Concurrency {
     }
 }
 
+/// How a delivery to this subscription is kept (ADR-0058 §1). A DURABLE
+/// delivery is an MQData row with a cursor: replayed after eviction, kept
+/// until the watermark passes it. A TRANSIENT one is a job handed to the
+/// instance's own queue: no row, no cursor, no replay — a fact whose only
+/// meaning is *now* (a click, a location).
+///
+/// The class is declared per receive, and the emit decides per route: one
+/// event may have a durable subscriber and a transient one, and each gets
+/// the keeping its own declaration asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Delivery {
+    /// MQData row + cursor (the default: every declaration that says nothing).
+    #[default]
+    Durable,
+    /// Direct job onto the instance queue; at-most-once, no row.
+    Transient,
+}
+
 /// One event subscription: an event name (or wildcard pattern) + HOW the
 /// target instances resolve (Phase 4.13: the three shapes are three
 /// mechanisms, discriminated here — never a sentinel mixing, ADR-0038 §3).
@@ -181,6 +199,10 @@ pub struct ReceiveDecl {
     /// it). ON THE DECLARATION, never in a second table: the event is already named here, and a
     /// name written twice is a name that can disagree with itself.
     pub auth: bool,
+    /// How this delivery is kept (ADR-0058 §1). `Durable` unless the
+    /// declaration said otherwise: a route that says nothing keeps today's
+    /// meaning.
+    pub delivery: Delivery,
 }
 
 /// How an emit's target instances are resolved (event-flow.md §8.1/§8.2 —
@@ -281,6 +303,7 @@ impl BoothType {
             resolution: RouteResolution::Field(key_field.into()),
             wildcard: false,
             auth: false,
+            delivery: Delivery::Durable,
         });
         self
     }
@@ -300,6 +323,7 @@ impl BoothType {
             resolution: RouteResolution::Field(key_field.into()),
             wildcard: false,
             auth: false,
+            delivery: Delivery::Durable,
         });
         self
     }
@@ -324,6 +348,7 @@ impl BoothType {
             },
             wildcard: false,
             auth: false,
+            delivery: Delivery::Durable,
         });
         self
     }
@@ -336,6 +361,7 @@ impl BoothType {
             resolution: RouteResolution::Singleton,
             wildcard: true,
             auth: false,
+            delivery: Delivery::Durable,
         });
         self
     }
@@ -346,6 +372,16 @@ impl BoothType {
     pub fn gated(mut self) -> Self {
         if let Some(last) = self.receives.last_mut() {
             last.auth = true;
+        }
+        self
+    }
+
+    /// Say the declaration just made is kept only while it is current (ADR-0058 §1): no MQData
+    /// row, no cursor, no replay — a job onto the instance's own queue. A chained modifier for
+    /// the same reason `gated` is one: the event is already named by the declaration above it.
+    pub fn transient(mut self) -> Self {
+        if let Some(last) = self.receives.last_mut() {
+            last.delivery = Delivery::Transient;
         }
         self
     }

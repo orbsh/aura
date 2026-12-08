@@ -203,6 +203,9 @@ pub struct EventRoute {
     /// 0 = exact, 1 = wildcard (okm FieldType has no Bool — u8 sentinel).
     /// A wildcard row is always `resolution = 0` (singleton delivery).
     pub wildcard: u8,
+    /// 0 = durable (MQData row + cursor, replayed), 1 = transient (a job onto the instance
+    /// queue, no row, no cursor) — ADR-0058 §1. The emit path reads the class per route.
+    pub delivery: u8,
 }
 
 // ---------------------------------------------------------------------------
@@ -953,6 +956,27 @@ pub fn route_put(
     resolution: &aura_booth::RouteResolution,
     is_wildcard: bool,
 ) -> anyhow::Result<()> {
+    route_put_with(
+        store,
+        event,
+        booth_type,
+        resolution,
+        is_wildcard,
+        aura_booth::Delivery::Durable,
+    )
+}
+
+/// `route_put` with the delivery class named (ADR-0058 §1). The two-argument split exists so a
+/// declaration that says nothing keeps the old signature and its meaning at every existing call
+/// site; only a transient declaration needs the longer form.
+pub fn route_put_with(
+    store: &MqStore,
+    event: &str,
+    booth_type: &str,
+    resolution: &aura_booth::RouteResolution,
+    is_wildcard: bool,
+    delivery: aura_booth::Delivery,
+) -> anyhow::Result<()> {
     let event_id = resolve_event_id(store, event)?;
     let booth_id = booth_id_of(store, booth_type)?;
     let (tag, key_field, collection, index, probe_field) = match resolution {
@@ -989,6 +1013,7 @@ pub fn route_put(
             index,
             probe_field,
             wildcard: u8::from(is_wildcard),
+            delivery: u8::from(delivery == aura_booth::Delivery::Transient),
         },
     )?;
     Ok(())
@@ -1228,6 +1253,11 @@ pub fn booth_subscribes(store: &MqStore, booth_id: u32, event: &str) -> anyhow::
     for hit in t.scan::<__OkmIndex_EventRoute_by_booth>(&booth_id.to_be_bytes()) {
         let (_, pk, row) = hit?;
         let Some(row) = &row else { continue };
+        // The watermark denominator is the DURABLE subscription set (ADR-0058 §1): a transient
+        // route owns no cursor, so it must not pin retention and must not be read as a consumer.
+        if row.delivery != 0 {
+            continue;
+        }
         let rid = pk.decoded.event_id;
         if rid == event_id {
             return Ok(true);

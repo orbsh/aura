@@ -202,7 +202,10 @@ impl Realm {
         // of them, a second send would double-deliver. Activation of every
         // matched route's target happens in the SAME pass, before any send,
         // so every subscriber's cursor exists before the message lands.
-        let mut targets: Vec<InstanceKey> = Vec::new();
+        // Two keeping-classes, decided per route (ADR-0058 §1): durable targets share one queue
+        // row per (event, instance); transient targets each get a job on their own instance.
+        let mut rows: Vec<InstanceKey> = Vec::new();
+        let mut direct: Vec<(String, InstanceKey, String)> = Vec::new();
         for route in routes {
             // Queue identity: the route's resolution produces the slice set
             // (Phase 4.13 — three mechanisms, discriminated at the row
@@ -326,12 +329,28 @@ impl Realm {
                 // Queue identity is the CONCRETE event name — for a wildcard
                 // route that is the emitted name (route.event is the pattern);
                 // one row per concrete event per partition, N cursors fan out.
-                if !targets.contains(&part) {
-                    targets.push(part);
+                // The KEEPING is the route's: a transient route writes no row
+                // and hands the job to the instance's own queue instead.
+                match route.delivery {
+                    aura_booth::Delivery::Durable => {
+                        if !rows.contains(&part) {
+                            rows.push(part);
+                        }
+                    }
+                    aura_booth::Delivery::Transient => {
+                        let handler =
+                            route.entry.clone().unwrap_or_else(|| event.to_string());
+                        if !direct
+                            .iter()
+                            .any(|(b, k, _)| b == &route.booth_type && k == &part)
+                        {
+                            direct.push((route.booth_type.clone(), part, handler));
+                        }
+                    }
                 }
             }
         }
-        for part in targets {
+        for part in rows {
             let mut realm = self_arc.lock().await;
             // Persistent queues (step 2b): events are passively persisted on
             // emit — an evicted/not-yet-active subscriber's backlog is
@@ -361,6 +380,86 @@ impl Realm {
             {
                 eprintln!("mq compaction failed for {event_name}/{part:?}: {e}");
             }
+        }
+        // Transient deliveries: no row, no cursor, no compaction. Each goes onto its own
+        // instance's transient queue, drained by one worker per instance (ordered).
+        for (booth_type, key, handler) in direct {
+            if let Err(e) =
+                Self::deliver_transient(self_arc, &booth_type, &key, handler, event, data.clone(), emitter)
+                    .await
+            {
+                eprintln!("transient delivery failed for {event}/{booth_type}: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Hand one transient delivery to an instance's own queue (ADR-0058 §1).
+    ///
+    /// The sender is created on first use and lives in the realm until the instance is evicted;
+    /// the worker drains it one job at a time, so transient deliveries to one instance keep their
+    /// order. It holds a Weak realm — the retain-cycle rule for anything that outlives a job.
+    async fn deliver_transient(
+        self_arc: &SharedRealm,
+        booth_type: &str,
+        key: &InstanceKey,
+        handler: String,
+        event: &str,
+        data: serde_json::Value,
+        emitter: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let sender = {
+            let booth_key = match key {
+                InstanceKey::Singleton => BoothKey::Singleton,
+                InstanceKey::Named(k) => BoothKey::Named(k.clone()),
+            };
+            let mut realm = self_arc.lock().await;
+            let slot = (booth_type.to_string(), booth_key.clone());
+            match realm.transient.get(&slot) {
+                Some(tx) => tx.clone(),
+                None => {
+                    let capacity = realm.queue_capacity.max(1);
+                    let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::TransientJob>(capacity);
+                    realm.transient.insert(slot, tx.clone());
+                    let weak = std::sync::Arc::downgrade(self_arc);
+                    let id = InstanceId {
+                        booth_type: booth_type.to_string(),
+                        key: booth_key,
+                    };
+                    tokio::spawn(async move {
+                        while let Some(job) = rx.recv().await {
+                            let Some(realm) = std::sync::Weak::upgrade(&weak) else {
+                                break;
+                            };
+                            Self::run_job_queued(
+                                realm,
+                                &id,
+                                aura_booth::QueuedJob {
+                                    handler: job.handler,
+                                    args: job.args,
+                                },
+                                &job.event,
+                                job.origin,
+                            )
+                            .await;
+                        }
+                    });
+                    tx
+                }
+            }
+        };
+        let job = crate::TransientJob {
+            handler,
+            args: data.clone(),
+            event: event.to_string(),
+            origin: emitter.map(str::to_string),
+        };
+        // At-most-once: a full queue sheds the delivery, and the shed is an observation.
+        if sender.try_send(job).is_err() {
+            let mut realm = self_arc.lock().await;
+            realm
+                .dead_events
+                .push(event, data, DeadReason::Shed);
         }
         Ok(())
     }

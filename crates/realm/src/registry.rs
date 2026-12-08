@@ -91,6 +91,7 @@ impl Realm {
             .collect();
         for (t, k) in stale {
             self.instances.remove(&(t.clone(), k.clone()));
+            self.transient.remove(&(t.clone(), k.clone()));
             self.executors.evict(&format!("{t}/{k}"));
         }
         for decl in &booth.receives {
@@ -134,15 +135,21 @@ impl Realm {
             if decl.auth {
                 self.router.gated(&decl.event, &booth.name);
             }
+            // The delivery class becomes the route's for the same reason: one declaration, one
+            // place; the emit path reads the table it already matches against.
+            if decl.delivery == aura_booth::Delivery::Transient {
+                self.router.transient(&decl.event, &booth.name);
+            }
             // Written for both kinds of realm, into this realm's own store — a
             // temporary realm's route rows die with it, exactly as its type
             // dictionary does (ADR-0050 §6: one rule, two engines).
-            if let Err(e) = mq::route_put(
+            if let Err(e) = mq::route_put_with(
                 &self.mq,
                 &decl.event,
                 &booth.name,
                 &decl.resolution,
                 decl.wildcard,
+                decl.delivery,
             ) {
                 eprintln!(
                     "route persist failed for {}/{}: {e}",

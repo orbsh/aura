@@ -122,6 +122,7 @@ impl Realm {
             idle_ttl: Duration::from_secs(30),
             cursor_ttl: DEFAULT_CURSOR_TTL,
             router: event::EventRouter::default(),
+            transient: HashMap::new(),
             executors: effector_runtime::carrier::executor::Executors::new(),
             pool: crate::pool::NodePool::new(),
             reach: crate::pool::Reach::All,
@@ -216,6 +217,12 @@ impl Realm {
             let mut subs: Vec<(String, InstanceKey, bool, Option<String>)> = Vec::new();
             if let Some(_booth) = self.types.get(&id.booth_type) {
                 for route in self.router.routes_of(&id.booth_type) {
+                    // A transient route owns no queue and no cursor (ADR-0058 §1): its delivery
+                    // is a job handed to the instance, so binding a consumer for it would create
+                    // a cursor that never advances and pin the watermark.
+                    if route.delivery == aura_booth::Delivery::Transient {
+                        continue;
+                    }
                     let partition = match route.resolution {
                         // ADR-0038 §1: a key-less route's queue is consumed
                         // by the type's singleton instance only — variant
@@ -386,7 +393,7 @@ impl Realm {
         })
     }
 
-    async fn run_job_queued(
+    pub(crate) async fn run_job_queued(
         self_arc: SharedRealm,
         id: &InstanceId,
         job: aura_booth::QueuedJob,
@@ -985,6 +992,9 @@ impl Realm {
         let Some(_inst) = locked.instances.remove(&key) else {
             return;
         };
+        // The transient worker's sender goes with the instance (ADR-0058 §1): dropping it ends
+        // the worker's `recv`, so no queue outlives the activation it belonged to.
+        locked.transient.remove(&key);
         locked.timers.cancel_target(id);
         // A dead activation has nothing left to ask (ADR-0047): the bit goes with it,
         // so the next activation of this instance starts unanswered.

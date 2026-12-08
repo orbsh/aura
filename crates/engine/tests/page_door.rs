@@ -423,6 +423,7 @@ async fn a_signal_in_a_drawn_field_patches_that_field_alone() {
 
 const ROWS_SCRIPT: &str = r#"
 rows = signal([{"id": "a", "label": "one"}, {"id": "b", "label": "two"}])
+step = signal(0)
 
 @page("/rows")
 def listing(where):
@@ -430,7 +431,11 @@ def listing(where):
 
 @on("ui:click", key="device")
 def swap(args):
-    rows.value = [{"id": "b", "label": "two"}, {"id": "c", "label": "three"}]
+    step.value += 1
+    if step.value == 1:
+        rows.value = [{"id": "b", "label": "two"}, {"id": "c", "label": "three"}]
+    else:
+        rows.value = [{"id": "c", "label": "three"}, {"id": "b", "label": "two"}]
 "#;
 
 /// Structural lowering (the frame lowering's second half), first shape: rows enter and leave by
@@ -599,4 +604,104 @@ async fn a_turn_retires_the_slots_the_drawing_wrote() {
         repainted, 1,
         "the new drawing paints its binding once, not once per navigation: {ops:?}"
     );
+}
+
+/// A reorder is a `move`, not a re-send: the row is lifted out of the list and put back at its new
+/// place, so the renderer reuses the node — its focus and scroll come along. A negative position
+/// counts inward from the head, and the count is taken with the row already lifted out.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_reorder_compiles_to_one_move() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_rows3", "python", ROWS_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/rows"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    // [a, b] → [b, c]: one leaves, one arrives.
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    settle(&seen, 2).await;
+    // [b, c] → [c, b]: nothing enters or leaves, so the only op is the move.
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    settle(&seen, 3).await;
+
+    let seen = seen.lock().unwrap();
+    let ops = seen[2]["data"].as_array().expect("an action list");
+    assert_eq!(ops.len(), 1, "a reorder is one move: {ops:?}");
+    assert_eq!(ops[0]["action"], "move");
+    assert_eq!(ops[0]["id"], "c");
+    assert_eq!(ops[0]["position"], -1, "the head, counted from the head");
+}
+
+const REGION_SCRIPT: &str = r#"
+show = signal(True)
+
+@page("/region")
+def one(where):
+    return [create(frame(when(show, text("yes"), otherwise=text("no"))))]
+
+@on("ui:click", key="device")
+def flip(args):
+    show.value = not show.value
+"#;
+
+/// A conditional is a region (the replace unit chosen when the page is written): both branches are
+/// built up front, the slot is filled with the chosen one before the tree that reads it, and a swap
+/// is one `set` of that slot — no re-derived tree, no comparison.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_conditional_swaps_one_slot() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_region", "python", REGION_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/region"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    let slot;
+    {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        assert_eq!(ops[0]["action"], "set", "the chosen branch is in its slot first: {ops:?}");
+        slot = ops[0]["slot"].as_str().expect("a named region slot").to_string();
+        assert_eq!(ops[0]["data"]["source"]["default"], "yes");
+        assert_eq!(ops[1]["action"], "create");
+        assert_eq!(ops[1]["data"]["children"][0]["source"]["slot"], slot);
+    }
+
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    assert_eq!(ops.len(), 1, "a swap is one op: {ops:?}");
+    assert_eq!(ops[0]["action"], "set");
+    assert_eq!(ops[0]["slot"], slot, "the same region, the other branch");
+    assert_eq!(ops[0]["data"]["source"]["default"], "no");
 }

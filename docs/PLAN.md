@@ -79,7 +79,9 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] The frame lowering, structure: rows — `tiles(rows=signal, view=…)` is the list form; the venue names the slot, the draw pass appends one node per row BEFORE the tree that reads them, and a change emits `remove` for an id that left and `append` for one that arrived. A row that stayed is the node the renderer already drew. aura `rows_enter_and_leave_by_keyed_ops`
 - [x] The frame lowering, structure: the list's turn — a drawing's rows end with the drawing, and the slot's NAME leaves the renderer's table too (`drop`, fluxen ADR 0058): the turn drops every list slot it created, before the next drawing fills its own. aura `a_turn_drops_the_previous_drawings_slots`
 - [x] What a drawing writes, it takes back — the page's own `set` slots (and those of a binding made WHILE drawing) are dropped at the next turn; a module-level `at` is the session's and is kept, repainted once per turn. aura `a_turn_retires_the_slots_the_drawing_wrote`
-- [ ] The frame lowering, structure: what is still open — a reorder compiled to `move`; the replace unit for a conditional (a named slot, chosen at build time); and `drop` for the `vals` domain (nothing in this SDK writes a local-scope sink yet, so that table has no producer to retire)
+- [x] A reorder compiles to `move` — the delta plans the order the wire's own ops leave behind and emits one move per row out of place, positioned from the head on the list with that row lifted out. aura `a_reorder_compiles_to_one_move`
+- [x] A conditional is a region — `when(cond, then, otherwise=…)` allocates a slot at the page's build time and fills it with the chosen branch before the tree that reads it; a swap is ONE `set` of that slot. Both branches are required: a branchless conditional is a sometimes-append, a different compile. aura `a_conditional_swaps_one_slot`
+- [ ] The frame lowering: what is still open — `drop` for the `vals` domain (this SDK writes no local-scope sink, so that table has no producer to retire)
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07
 

@@ -59,4 +59,6 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **行按 id 增删（effector）。** `tiles(rows=signal, view=…)` 是列表形态：槽名由场地给，绘制阶段在读它的树之前逐行 `append`，行的 signal 变化时，离开的 id 发 `remove`、到达的 id 发 `append`——留下来的行就是渲染端已经画过的那个节点。测试：aura `page_door`（`rows_enter_and_leave_by_keyed_ops`）。
 - **一次绘制的槽随它结束（effector + fluxen）。** 翻页时把它创建的列表槽 `drop` 掉（fluxen ADR 0058）：行本来就随树走了，现在名字也离开渲染端的表，所以一次会话不会每个导航留一个条目。测试：aura `page_door`（`a_turn_drops_the_previous_drawings_slots`）、fluxen `a_drop_ends_a_slots_life`。
 - **一次绘制写了什么，就收回什么（effector）。** 绑定记录自己是不是「绘制期间」建的：翻页时丢掉这类绑定及其槽，保留模块级的 `at`（那是会话的，每次翻页重画一次），并把页面自己 `set` 过的槽记下来，下一次翻页一并丢弃。测试：aura `page_door`（`a_turn_retires_the_slots_the_drawing_wrote`）。
-- **未落地：** 结构降级的其余部分——重排编译到 `move`；条件分支的替换单位（编译期选定的命名槽）；`vals` 域的 `drop`（本 SDK 不写 local 域的 sink，所以那张表没有需要退休的生产者）；以及 claim 索引的 not-found 视图。
+- **重排就是 `move`（effector）。** 行的增量先排出「wire 自己的操作跑完之后」的顺序，再对每个位置不对的行发一条 `move`——按表头计位、计数在「把该行抬出去之后」的列表上。其余什么也不发，所以渲染端复用那个节点。测试：aura `page_door`（`a_reorder_compiles_to_one_move`）。
+- **条件就是一块区域（effector）。** `when(cond, then, otherwise=…)` 在页面编译时分配一个槽，先把它填成选中的分支，再让读它的树出现；切换就是对这个槽的一条 `set`。两个分支都必填——没有 else 的条件是「有时追加」，是另一种编译——而没被选中的分支在线上不花任何字节。测试：aura `page_door`（`a_conditional_swaps_one_slot`）。
+- **未落地：** `vals` 域的 `drop`（本 SDK 不写 local 域的 sink，所以那张表没有需要退休的生产者），以及 claim 索引的 not-found 视图。

@@ -348,7 +348,9 @@ impl Realm {
                             };
                             for (seq, payload, origin) in batch {
                                 // The body is called at the declared entry when the declaration
-                                // bound one; otherwise the event name IS the entry.
+                                // bound one; otherwise the concrete event name is the entry (a
+                                // script that declared a wildcard binds it under the pattern, and
+                                // says so with `entry`).
                                 let job = aura_booth::QueuedJob {
                                     handler: declared.clone().unwrap_or_else(|| concrete.clone()),
                                     args: payload,

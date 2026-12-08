@@ -133,16 +133,36 @@ impl EventRouter {
     /// Register a wildcard subscription: `on("order.*")` → prefix "order.".
     /// Routes to the booth type's singleton instance.
     pub fn on_wildcard(&mut self, pattern: &str, booth_type: &str) {
+        self.on_wildcard_with(
+            pattern,
+            booth_type,
+            RouteResolution::Singleton,
+            Delivery::Durable,
+            None,
+        );
+    }
+
+    /// The declaration's own shape for a wildcard route: a prefix pattern is an ADDRESS like any
+    /// other, so the resolution (which payload field picks the instance) and the keeping travel
+    /// with it — a script's `@on("ui:land.*", key="device")` is per screen, not per booth.
+    pub fn on_wildcard_with(
+        &mut self,
+        pattern: &str,
+        booth_type: &str,
+        resolution: RouteResolution,
+        delivery: Delivery,
+        entry: Option<String>,
+    ) {
         let prefix = pattern.trim_end_matches('*').to_string();
         self.wildcard.push((
             prefix,
             Route {
                 booth_type: booth_type.into(),
-                resolution: RouteResolution::Singleton,
+                resolution,
                 event: pattern.to_string(),
-                entry: None,
+                entry,
                 auth: false,
-                delivery: Delivery::Durable,
+                delivery,
             },
         ));
     }

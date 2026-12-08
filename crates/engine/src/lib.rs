@@ -392,8 +392,8 @@ impl Engine {
                     // declaration, the bare pattern. Both name one route; the object is how a
                     // script's `(on "ui:*" (hash "auth" #t) h)` reaches here at all, since a
                     // string had nowhere to put the gate.
-                    let (pattern, auth, transient) = match entry {
-                        serde_json::Value::String(p) => (p.as_str(), false, false),
+                    let (pattern, auth, transient, key, bound) = match entry {
+                        serde_json::Value::String(p) => (p.as_str(), false, false, None, None),
                         serde_json::Value::Object(map) => {
                             let p = map.get("pattern").and_then(|p| p.as_str()).ok_or_else(|| {
                                 anyhow::anyhow!(
@@ -408,13 +408,32 @@ impl Engine {
                                 .get("transient")
                                 .and_then(serde_json::Value::as_bool)
                                 .unwrap_or(false);
-                            (p, auth, transient)
+                            // A wildcard route is an ADDRESS: the field that picks the instance
+                            // travels with it, exactly as it does on an exact receive.
+                            let key = map
+                                .get("key")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_string);
+                            // The name the body bound the handler under, when it differs from the
+                            // dispatch fallback: a wildcard script binds under the PATTERN, and
+                            // the delivered event's concrete name is no function at all.
+                            let bound = map
+                                .get("entry")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_string);
+                            (p, auth, transient, key, bound)
                         }
                         _ => anyhow::bail!(
                             "wildcard_receives[{i}]: a pattern string, or an object with `pattern`"
                         ),
                     };
                     booth = booth.on_wildcard(pattern);
+                    if let Some(decl) = booth.receives.last_mut() {
+                        if let Some(key) = key {
+                            decl.resolution = aura_booth::RouteResolution::Field(key);
+                        }
+                        decl.entry = bound;
+                    }
                     if auth {
                         booth = booth.gated();
                     }

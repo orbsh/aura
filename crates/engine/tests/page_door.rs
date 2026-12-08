@@ -165,6 +165,100 @@ async fn a_signal_draws_on_open_and_again_when_it_changes() {
     }
 }
 
+const LANDING_SCRIPT: &str = r#"
+@page("/list")
+def listing(where):
+    name = land(lambda value: [set("list.echo", {"type": "text", "text": str(value)})])
+    return [set("list.n", {"type": "text", "text": name})]
+"#;
+
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_land", "python", LANDING_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    // The page draws a control whose sink is the landing's bare name.
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/list"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+    {
+        let seen = seen.lock().unwrap();
+        let frames = seen[0]["data"].as_array().expect("an action list");
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["slot"] == "list.n" && f["data"]["text"] == "land.1"),
+            "the page drew the landing's name: {frames:?}"
+        );
+    }
+
+    // The click names it; the venue prefixes it; the closure answers its own screen.
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:land.1",
+        json!({"name": "ui:land.1", "device": "d1", "data": "x"}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 2).await;
+    {
+        let seen = seen.lock().unwrap();
+        let frames = seen[1]["data"].as_array().expect("an action list");
+        assert_eq!(frames[0]["slot"], "list.echo");
+        assert_eq!(frames[0]["data"]["text"], "x");
+    }
+
+    // A turn re-draws the page: the old landing is gone, the new one is live.
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/list"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 3).await;
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:land.1",
+        json!({"name": "ui:land.1", "device": "d1", "data": "stale"}),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        3,
+        "a landing from the previous turn must not answer: {:?}",
+        seen.lock().unwrap()
+    );
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:land.2",
+        json!({"name": "ui:land.2", "device": "d1", "data": "fresh"}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 4).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[3]["data"][0]["data"]["text"], "fresh");
+}
+
 #[cfg(feature = "python")]
 #[tokio::test]
 async fn a_path_the_booth_did_not_register_answers_nothing() {

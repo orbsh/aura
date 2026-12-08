@@ -109,7 +109,13 @@ impl Realm {
                         probe_field.clone(),
                     );
                 }
-                _ if decl.wildcard => self.router.on_wildcard(&decl.event, &booth.name),
+                _ if decl.wildcard => self.router.on_wildcard_with(
+                    &decl.event,
+                    &booth.name,
+                    decl.resolution.clone(),
+                    decl.delivery,
+                    decl.entry.clone(),
+                ),
                 // A declaration may bind an ENTRY separately from the event (`entry`):
                 // subscribe to `ui:add-to-cart`, be called as `add_to_cart`.
                 aura_booth::RouteResolution::Singleton => match &decl.entry {

@@ -1,0 +1,122 @@
+//! ADR-0061 §2/§4 acceptance: a booth names its screens with bare paths; ONE transient address in
+//! the venue's namespace reaches the table, and the page's answer is a frame addressed to the
+//! screen that asked.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use aura_booth::{Body, BoothType, Concurrency, Delivery, ReceiveDecl, RouteResolution};
+use aura_engine::Engine;
+use aura_realm::Realm;
+use serde_json::json;
+
+const SCRIPT: &str = r#"
+@page("/chat")
+def chat(where):
+    return [set("counter.count", {"type": "text", "text": where.get("path")})]
+"#;
+
+fn sink(event: &str, seen: Arc<Mutex<Vec<serde_json::Value>>>) -> BoothType {
+    BoothType {
+        name: format!("sink_{}", event.replace(':', "_")),
+        body: Body::Rust(Arc::new(move |_ctx, args| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push(args);
+                Ok(json!(null))
+            })
+        })),
+        idle_ttl: None,
+        max_exec: None,
+        hooks: BTreeMap::new(),
+        receives: vec![ReceiveDecl {
+            event: event.into(),
+            entry: None,
+            resolution: RouteResolution::Field("device".into()),
+            wildcard: false,
+            auth: false,
+            delivery: Delivery::Durable,
+        }],
+        concurrency: Concurrency::Queued,
+    }
+}
+
+async fn settle(seen: &Arc<Mutex<Vec<serde_json::Value>>>, want: usize) {
+    for _ in 0..100 {
+        if seen.lock().unwrap().len() >= want {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the page never answered: {:?}", seen.lock().unwrap());
+}
+
+fn config() -> aura_config::EngineConfig {
+    aura_config::EngineConfig {
+        venue: Some(json!({"ui": "ui:"})),
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_location_lands_on_the_page_and_its_answer_is_addressed_back() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_pages", "python", SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/chat", "query": "?x=1"}}),
+    )
+    .await
+    .unwrap();
+    settle(&seen, 1).await;
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "the page answered more than once: {seen:?}");
+    let answer = &seen[0];
+    assert_eq!(
+        answer["device"], "d1",
+        "the answer goes to the screen that asked"
+    );
+    let frames = answer["data"].as_array().expect("an action list");
+    assert_eq!(frames[0]["action"], "set");
+    assert_eq!(frames[0]["slot"], "counter.count");
+    assert_eq!(frames[0]["data"]["text"], "/chat");
+}
+
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_path_the_booth_did_not_register_answers_nothing() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_pages", "python", SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    Realm::emit(
+        &engine.realm,
+        None,
+        "ui:location",
+        json!({"device": "d1", "data": {"path": "/nowhere"}}),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "an unknown path must answer nothing: {:?}",
+        seen.lock().unwrap()
+    );
+}

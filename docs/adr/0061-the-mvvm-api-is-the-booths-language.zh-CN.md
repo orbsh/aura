@@ -52,4 +52,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **核心（§2）。** `signal`（读即订阅、写即通知）、`computed`（源变则重算，值不同才往下传）、`effect`、`batch`——纯 Python 预置，不认识任何名字，所以不挂引擎也能验。适配层的 `Signal.at(slot, view)` 在页面打开时画一次、之后每次变化再画，地址是会话自己的设备；值相等什么都不画。测试：effector `py_core`、aura `page_door` 的信号用例。
 - **落点（§2）。** `land(fn)` 登记一个由这次绘制产生的闭包并返回它的裸名，控件把它写进 `sink`；唯一一条通配地址（`<namespace>land.*`，瞬态，按 `device` 取实例键）在会话的落点表里找到它，答案发给点它的那块屏幕。翻页丢掉上一次绘制的落点、保留状态。通配声明现在带着自己的地址和它绑定的名字：模式就是一条普通的路由。测试：effector `py_page`、aura `page_door` 的落点用例。
 - **节点词汇（§4）。** 渲染端自己的节点形状做成构造器（`text`、`button`、`image`、`input`、`frame`、`panel`、`tiles`、`entry`……），逐个从 reflux 的参照 SDK 移植：一棵带 tag 的树、缺就整个键缺（而不是 null）、`source=`/`sink=` 折进 wire 的通道形状。`sink=` 接落点名或可调用对象（现场变成落点名）。测试：effector `py_nodes`、aura `page_door`（页面用构造器画）。
-- **未落地：** 场地侧的 claim 索引（SDK 已声明 claim）、一个摊位多页之间的槽名作用域、profile 的 `variant=` 令牌通道——类名是场地的样式表决定，不是 wire 的。
+- **令牌通道（§4）。** 每个构造器都收 `variant=`，表本身是场地事实——`venue["tokens"]`，与命名空间同一条通道。prism 声明这张表（`ui::tokens`），列的就是 fluxen 样式表真正画得出来的词（`heading-1..3`、`muted`、`danger`、`is-card`；见那边的 ADR 0057），所以页面只说意图、永不写类串；未声明的名字在会话里当场失败并列出集合。测试：effector `py_nodes`、prism `venue_facts`、aura `venue_facts`。
+- **未落地：** 场地侧的 claim 索引（SDK 已声明 claim）、一个摊位多页之间的槽名作用域。

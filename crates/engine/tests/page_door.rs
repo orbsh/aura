@@ -285,3 +285,82 @@ async fn a_path_the_booth_did_not_register_answers_nothing() {
         seen.lock().unwrap()
     );
 }
+const ISLAND_SCRIPT: &str = r#"
+pool = []
+
+@island
+def card(scope, props):
+    count = signal(0)
+    pool.append(count)
+    count.at(scope / "count", lambda value: text(str(value)))
+    return frame(text(props["title"]))
+
+@page("/islands")
+def listing(where):
+    return [create(frame(mount(card, key="row-1", props={"title": "one"})))]
+
+@on("ui:click", key="device")
+def clicked(args):
+    i = (args or {}).get("data")
+    if isinstance(i, int) and 0 <= i < len(pool):
+        pool[i].value = pool[i].value + 1
+"#;
+
+/// ADR-0059 §4: the island owns the slot prefix (page path + key), and a page turn disposes the
+/// instances the previous drawing mounted — a disposed instance must not draw into a slot nobody
+/// owns any more.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn an_island_owns_its_slots_and_a_turn_ends_them() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_islands", "python", ISLAND_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    let location = |path: &str| {
+        json!({"device": "d1", "data": {"path": path}})
+    };
+    Realm::emit(&engine.realm, None, "ui:location", location("/islands"))
+        .await
+        .unwrap();
+    settle(&seen, 1).await;
+    {
+        let seen = seen.lock().unwrap();
+        let frames = seen[0]["data"].as_array().expect("an action list");
+        let drawn = frames
+            .iter()
+            .find(|f| f["slot"] == "__islands__.islands.row-1.count")
+            .unwrap_or_else(|| panic!("the island's slot is namespaced: {frames:?}"));
+        assert_eq!(drawn["data"]["source"]["default"], "0");
+    }
+
+    // A second turn mounts a new instance; the first one is disposed with the drawing.
+    Realm::emit(&engine.realm, None, "ui:location", location("/islands"))
+        .await
+        .unwrap();
+    settle(&seen, 2).await;
+
+    // The disposed signal no longer draws…
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1", "data": 0}))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        2,
+        "a disposed island must not draw: {:?}",
+        seen.lock().unwrap()
+    );
+
+    // …and the live one does, into the same namespaced slot.
+    Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1", "data": 1}))
+        .await
+        .unwrap();
+    settle(&seen, 3).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[2]["data"][0]["slot"], "__islands__.islands.row-1.count");
+    assert_eq!(seen[2]["data"][0]["data"]["source"]["default"], "1");
+}

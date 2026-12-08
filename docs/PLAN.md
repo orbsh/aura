@@ -82,7 +82,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [ ] The location fact — the client runtime reports `{path, query}` on connect and on popstate; the gateway puts it on the plane as `ui:location` (path in the payload, `device` stamped); a navigation intent is an ordinary event plus a server page turn, never a second verb
 - [ ] Name-opaque engine — nothing in the registry, the routes or the ctx surface learns `page` / `location`; the `ui:` spelling lives in the booth-side SDK only
 - [ ] `@page(path)` lowers to ONE receive (`on("ui:location", key="device")`) plus a page table at the declaring booth — not one receive per page (the carrier binds one handler per event name, and `@on` is activation-only)
-- [ ] A page is not its scope — the page holds path, layout and mounts; `@island` holds the state (a library scope keyed like `chat/row-42`, or a booth of its own); a path that stops matching unmounts its islands
+- [x] A page is not its scope — the page holds path, layout and mounts; `@island` holds the state (the SDK's `mount` renders an instance under a prefix of page path + key, `dispose` ends it, a turn disposes the previous drawing — effector `py_islands`, aura `page_door`; ` like `chat/row-42`, or a booth of its own); a path that stops matching unmounts its islands
 - [ ] The page owns mounting, unmounting and page-level policy — auth, layout order and the not-found view live at the page, not at an island and not at a global router
 
 ## The claim index — ADR-0060, decided 2026-12-07

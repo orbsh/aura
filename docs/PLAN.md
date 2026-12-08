@@ -79,15 +79,15 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07
 
-- [ ] The location fact — the client runtime reports `{path, query}` on connect and on popstate; the gateway puts it on the plane as `ui:location` (path in the payload, `device` stamped); a navigation intent is an ordinary event plus a server page turn, never a second verb
-- [ ] Name-opaque engine — nothing in the registry, the routes or the ctx surface learns `page` / `location`; the `ui:` spelling lives in the booth-side SDK only
-- [ ] `@page(path)` lowers to ONE receive (`on("ui:location", key="device")`) plus a page table at the declaring booth — not one receive per page (the carrier binds one handler per event name, and `@on` is activation-only)
+- [x] The location fact — the client runtime reports `{path, query}` on connect and on popstate; the gateway puts it on the plane as `ui:location` (path in the payload, `device` stamped); a navigation intent is an ordinary event plus a server page turn, never a second verb — verified in a browser (ADR-0059 Landed), and the booth side's door + turn landed 2026-12-08
+- [x] Name-opaque engine — nothing in the registry, the routes or the ctx surface learns `page` / `location`; the `ui:` spelling lives in the booth-side SDK only (the venue's `UI_PREFIX` is a fact the SDK reads)
+- [x] `@page(path)` lowers to ONE receive (`on("ui:location", key="device")`) plus a page table at the declaring booth — not one receive per page (`venue.py`'s door is mounted by the first `@page`; the page table is the claim)
 - [x] A page is not its scope — the page holds path, layout and mounts; `@island` holds the state (the SDK's `mount` renders an instance under a prefix of page path + key, `dispose` ends it, a turn disposes the previous drawing — effector `py_islands`, aura `page_door`; ` like `chat/row-42`, or a booth of its own); a path that stops matching unmounts its islands
 - [ ] The page owns mounting, unmounting and page-level policy — mounting/unmounting and auth are the page's now; the not-found view is still open (layout order is the page's by construction)
 
 ## The claim index — ADR-0060, decided 2026-12-07
 
-- [ ] A page claims its paths — the declaring booth (the app booth, one instance per device) owns the table and the one `ui:location` door; one delivery per device per navigation, not one per island
+- [x] A page claims its paths — the declaring booth (the app booth, one instance per device) owns the table and the one `ui:location` door; one delivery per device per navigation — the door answers once, the islands are mounted inside the page's answer
 - [x] The claims are declared — the SDK writes `{path, auth}` into the schema as `claims` (a duplicate path refuses to load); prism derives `pages::Claims` at boot, the shell claims `/`, a duplicate owner is a boot error
 - [x] The index answers two cold-path questions — what serves this path (a miss is a notice `no page serves /x`), and whether two booths claimed one (a boot error naming both); drawing the not-found view is the page application's
 - [x] Page-level auth is the page's (`@page(path, auth=True)`) — the venue gates the navigation above the location fact, exactly as it gates an event's declaration: an anonymous device's `ui:location` never reaches the page (the platform gets `auth.required`, the person a notice). Nothing mounts, so nothing to check before an island; an island may still gate its own events

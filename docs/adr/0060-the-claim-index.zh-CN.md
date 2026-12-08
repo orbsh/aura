@@ -59,4 +59,5 @@ ADR-0059 把页面与 island 分开，并把组合与策略交给了页面。还
 
 - **声明的一半。** `@page(path, auth=False)` 记录 `{path, auth}`，载体把列表放进 schema 的 `claims`；引擎把它当不透明字段存着。同一路径的第二个页面在加载期被拒——一条路径一个主人。测试：effector `py_page`。
 - **派生索引（prism）。** `pages::Claims` 在启动时由各摊位的声明建起（对 introspection 结果跑 `claims_of`），场地自己的外壳声明 `/`；同一个路径的第二个主人是启动错误，并点名两边。位置事实指向没人服务的路径时，场地发一条 notice（`no page serves /x`）——索引只回答、不路由，not-found 视图由页面应用自己画。测试：prism `page_app`。
+- **claim 的 `auth` 生效了（prism）。** 指向声明了 `auth` 的路径的导航，对匿名设备在事实之上就被拒：`ui:location` 根本不进页面，平台拿到 `auth.required`，人拿到一条 notice。这个检查与事件的声明检查在同一处，不在摊位里——一个门管两件事，因为两件事都是场地对「谁可以被服务」的决定。测试：prism `ui_leg`（`a_page_that_needs_a_user_refuses_an_anonymous_navigation`、`a_path_nobody_serves_is_stated_on_the_notice_rack`）。
 - **未落地：** not-found 视图本身（由页面应用画的那帧），以及全局路由器的触发条件。

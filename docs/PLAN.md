@@ -69,7 +69,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] A transient delivery class — `delivery: transient` on the receive declaration; the instance queue orders it; no MQData row, no cursor, no replay; a miss is counted and the dead ring may observe it
 - [x] Session residency — `residency: session` on a booth type: the instance's own state is the session's and eviction loses it; declared collections stay durable; the registry shows the class, and an eviction test pins the loss
 - [ ] Fan-out stays the gateway's — aura grows no connection registry; a UI broadcast is an address prism resolves (`all` / `auth`) or N deliveries when each device's frame differs
-- [ ] Per-instance causal order; a bounded writer per connection that closes on overflow — no middle-drop, no automatic resync
+- [x] Per-instance causal order; a bounded writer per connection that closes on overflow — no middle-drop, no automatic resync: one writer per renderer, `FRAME_QUEUE = 64` action lists, overflow closes the leg (prism ADR 0025). Order inside a script is the channel's FIFO; a reconnect draws again from the truth rather than repairing a half-applied script, so there is no resync to design
 
 ## The MVVM API — ADR-0061, decided 2026-12-08
 

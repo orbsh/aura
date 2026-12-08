@@ -52,8 +52,13 @@ A page covers its own composition and policy. A router booth would only be neede
 ## Not decided here
 
 - **The schema field's name and shape** (the SDK's vocabulary, not the engine's).
-- **Who draws the not-found view** — the page's booth or the shell.
 - **The global router** — its trigger (composition across booths), and its single-instance shape.
+
+The not-found view used to sit here too; it is settled, and not by a vote: the shell is the
+operator's file (`shell::Shell`, drawn from a file the deployment writes), so the venue cannot put
+nodes inside it — a `create` would replace the shell, and a reserved slot would be a contract with a
+file the venue does not own. What the venue owes a miss is what it already sends: the notice, and an
+index that says nobody claims the path. The picture belongs to whoever writes the shell or the page.
 
 ## Landed
 

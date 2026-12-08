@@ -51,7 +51,7 @@ When a path stops matching, the page unmounts its islands: the region is cleared
 ## Not decided here
 
 - **Composition across booths:** which booth claims a path, and what the claim index answers (ADR-0060).
-- **The reserved name:** `ui:location`; the gateway owns the spelling and one name is enough. ADR-0061 puts the SDK's copy in its venue adapter, as a constant.
+- **The reserved name:** `ui:location`; the gateway owns the spelling and one name is enough. ADR-0061 has the SDK's adapter receive the namespace from the venue, with no baked default.
 - **Gating:** the location fact is not gated — a device reporting where it stands is not a request for data. A page that requires a user decides that above the fact.
 
 ## Landed

@@ -24,9 +24,9 @@ The view function runs in the booth's resident session, next to the state it rea
 
 effector hosts the library and injects it into the session (a Python module now; a steel prelude later). It adds no Rust vocabulary: the carrier's own surface stays ctx and the receive declaration.
 
-### 3. The `ui:` prefix is the adapter's constant, not a setting
+### 3. The `ui:` prefix is the venue's, and the adapter is given it
 
-The gateway owns the spelling (ADR-0059 §2). The adapter holds it in exactly one place, beside the page door it generates (`ui:location`). It is not an MVVM option and not an application setting: a value the gateway does not share fails silently — no receive matches and no slot is ever drawn — and the application's own names live *under* the prefix, never beside it. A second gateway earns another adapter, not a knob.
+The gateway owns the spelling (ADR-0059 §2), so the SDK must not bake it. The adapter receives the namespace as a **venue fact** with the session — the host that loads the booth supplies it, prism today — and holds it in one place, beside the page door it generates. It is not an MVVM option and not an application setting: the application's names live *under* the namespace, never beside it. There is no baked default; a session without the fact fails loudly at registration, because a name the gateway does not share fails silently at run time. Another venue, or a renamed prefix, changes the venue's declaration — effector's source does not change.
 
 ### 4. Speech the application did not ask for
 

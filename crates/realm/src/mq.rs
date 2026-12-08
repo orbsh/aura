@@ -824,6 +824,28 @@ pub fn backlog(
     Ok(out)
 }
 
+/// The row AS STORED: the dynamic segment, name-keyed, in okm's own vocabulary.
+///
+/// `backlog` answers a reader, and a reader's answer is JSON — which has no byte string, so the
+/// display spelling appears there. This door answers the STORE's question instead: a byte string is
+/// `Variant::Bytes` here and text on the way out, and that difference is the whole of ADR-0009, so
+/// the witness for it has to read this side.
+pub fn row_layout(
+    store: &MqStore,
+    event: &str,
+    part: &InstanceKey,
+    seq: u64,
+) -> anyhow::Result<Option<okm_value::Dict>> {
+    let event_id = resolve_event_id(store, event)?;
+    let instance_key_id = instance_key_id(store, part)?;
+    let t = Collection::<MqStore, MqDataKey, MqData>::open(store.clone())?;
+    Ok(t.slot1_map(&MqDataKey {
+        event_id,
+        instance_key_id,
+        seq,
+    })?)
+}
+
 /// The queue's backlog depth: rows still stored in (event, instance key).
 /// One point read of the live `Count` reduce — the zero-scan operational
 /// surface the skip-to-head decision reads. Absent group (no rows ever,

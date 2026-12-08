@@ -64,6 +64,49 @@ fn mq_roundtrip() {
 }
 
 #[test]
+fn a_byte_payload_is_stored_as_bytes() {
+    // ADR-0009's claim, on the storage side: a byte string that crosses the plane lands as
+    // `Variant::Bytes`. Before this, every hop was `serde_json::Value`, so the only shapes left
+    // were base64 text or an array of numbers — the store never saw bytes at all.
+    use effector_protocol::{Payload, PayloadValue};
+    let vs = mq::MqStore::mem();
+    // Not valid UTF-8 on purpose: that is what separates "bytes" from "a string that happens to
+    // be binary", and it is the case a display spelling would silently mangle.
+    let bytes = vec![0x00, 0x9f, 0x92, 0x96, 0xff];
+    let payload = Payload(PayloadValue::Map(vec![
+        (
+            PayloadValue::Text("blob".to_string()),
+            PayloadValue::Bytes(bytes.clone()),
+        ),
+        (
+            PayloadValue::Text("note".to_string()),
+            PayloadValue::Text("bytes ride as bytes".to_string()),
+        ),
+    ]));
+    let seq = mq::append(&vs, "capture", &named("cam"), payload, None).unwrap();
+    let layout = mq::row_layout(&vs, "capture", &named("cam"), seq)
+        .unwrap()
+        .expect("the row that was just written");
+    assert_eq!(
+        layout.get("blob"),
+        Some(&okm_value::Variant::Bytes(bytes)),
+        "the store holds the byte string itself, not a spelling of it"
+    );
+    assert_eq!(
+        layout.get("note"),
+        Some(&okm_value::Variant::Str("bytes ride as bytes".to_string())),
+        "text beside it is untouched"
+    );
+    // The reader's door spells, and spelling is allowed there: JSON has no byte string.
+    let bl = mq::backlog(&vs, "capture", &named("cam"), 0).unwrap();
+    assert!(
+        bl[0].1["blob"].is_string(),
+        "a JSON reader gets a display spelling (base64), never a number array: {}",
+        bl[0].1["blob"]
+    );
+}
+
+#[test]
 fn partition_dictionary_is_a_proxied_vocabulary() {
     // ADR-0039 §1: the partition is a dictionary-issued id, not a hash and
     // not an inline string (an okm primary key is fixed-width by

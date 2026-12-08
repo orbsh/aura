@@ -2,7 +2,7 @@
 
 > **语言：** [English](0061-the-mvvm-api-is-the-booths-language.md)（主） · [中文](0061-the-mvvm-api-is-the-booths-language.zh-CN.md)
 
-**状态：** 已采纳（2026-12-08）。未落地。
+**状态：** 已采纳（2026-12-08）。部分落地。
 **日期：** 2026-12-08
 
 ## 背景
@@ -46,4 +46,6 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 
 ## 已落地
 
-还没有。
+- **场地事实（§3）。** `EngineConfig.venue` 到达每个 carrier（`HostBridge.venue`）与 introspection；会话把它绑成 `venue`，适配层在声明页面时读取它。prism 启动时声明 `{"ui": "ui:"}`。测试：effector `py_venue`、aura `venue_facts`。
+- **适配层的页门（§2）。** `@page("/chat")` 建立摊位自己的页表，只挂一条 receive——`<namespace>location`，按 `device` 取实例键，瞬态——按位置事实命中的页面调用；未登记路径什么都不跑；没有命名空间的页面在加载期带名字报错。测试：effector `py_page`、aura `page_door`。
+- **未落地：** MVVM 核心（状态、信号、视图、落点）、帧的降法、claim 字段。§4 的说话路径只有设计，未实现。

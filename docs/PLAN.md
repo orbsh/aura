@@ -73,8 +73,8 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 
 ## The MVVM API — ADR-0061, decided 2026-12-08
 
-- [ ] The venue's namespace reaches the carrier as a fact — the host supplies it; the SDK ships no baked default and a session without it fails loudly
-- [ ] A library in the booth's language over ctx — the core (state, signals, views, landings) and the venue adapter (names, the page door, the namespace)
+- [x] The venue's namespace reaches the carrier as a fact — the host supplies it; the SDK ships no baked default and a session without it fails loudly
+- [ ] A library in the booth's language over ctx — the adapter is landed (`@page` + the one transient location door); the core (state, signals, views, landings) is open
 - [ ] The frame lowering — the op shapes a slot, a signal and a view compile to (fluxen's `Content`)
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07

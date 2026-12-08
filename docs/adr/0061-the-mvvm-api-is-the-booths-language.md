@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0061-the-mvvm-api-is-the-booths-language.md) (primary) · [中文](0061-the-mvvm-api-is-the-booths-language.zh-CN.md)
 
-**Status:** Accepted (2026-12-08). Not landed.
+**Status:** Accepted (2026-12-08). Partly landed.
 **Date:** 2026-12-08
 
 ## Context
@@ -46,4 +46,6 @@ An answer to an event is frames. When the core has something to say with no even
 
 ## Landed
 
-Nothing yet.
+- **The venue fact (§3).** `EngineConfig.venue` reaches every carrier (`HostBridge.venue`) and introspection; the session binds it as `venue`, and the adapter reads it when a page is declared. prism declares `{"ui": "ui:"}` at boot. Tests: effector `py_venue`, aura `venue_facts`.
+- **The adapter's page door (§2).** `@page("/chat")` builds the booth's own table and mounts ONE receive — `<namespace>location`, keyed by `device`, transient — that calls the page the location names; an unknown path runs nothing; a page with no declared namespace refuses at load with a named error. Tests: effector `py_page`, aura `page_door`.
+- **Open:** the MVVM core (state, signals, views, landings), the frame lowering, the claim field. §4's speech path is designed, not built.

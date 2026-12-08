@@ -35,6 +35,52 @@ pub fn json_to_dyn(v: &serde_json::Value) -> DynamicValue {
     }
 }
 
+/// A payload (effector ADR-0009) → the storage currency.
+///
+/// The one thing JSON cannot say and CBOR can: a byte string. It lands as `DynamicValue::Bytes`
+/// rather than as base64 text, because the store holds bytes natively and a display decision
+/// belongs at the edge that displays — not at the seam that stores.
+pub fn payload_to_dyn(v: &effector_protocol::Payload) -> anyhow::Result<DynamicValue> {
+    use effector_protocol::PayloadValue as Cbor;
+    match &v.0 {
+        Cbor::Null => Ok(DynamicValue::Null),
+        Cbor::Bool(flag) => Ok(DynamicValue::Bool(*flag)),
+        Cbor::Integer(whole) => {
+            let as_i128 = i128::from(*whole);
+            match i64::try_from(as_i128) {
+                Ok(small) => Ok(DynamicValue::I64(small)),
+                Err(_) => match u64::try_from(as_i128) {
+                    Ok(large) => Ok(DynamicValue::U64(large)),
+                    Err(_) => anyhow::bail!("integer {as_i128} does not fit storage"),
+                },
+            }
+        }
+        Cbor::Float(number) => Ok(DynamicValue::F64(*number)),
+        Cbor::Text(text) => Ok(DynamicValue::Str(text.clone())),
+        Cbor::Bytes(bytes) => Ok(DynamicValue::Bytes(bytes.clone())),
+        Cbor::Array(items) => Ok(DynamicValue::Array(
+            items
+                .iter()
+                .map(|item| payload_to_dyn(&effector_protocol::Payload(item.clone())))
+                .collect::<anyhow::Result<Vec<_>>>()?,
+        )),
+        Cbor::Map(entries) => {
+            let mut out = Vec::with_capacity(entries.len());
+            for (key, item) in entries {
+                let Cbor::Text(name) = key else {
+                    anyhow::bail!("a payload key that is not text has no storage shape");
+                };
+                out.push((
+                    name.clone(),
+                    payload_to_dyn(&effector_protocol::Payload(item.clone()))?,
+                ));
+            }
+            Ok(DynamicValue::Map(out.into_iter().collect()))
+        }
+        other => anyhow::bail!("{other:?} has no storage shape"),
+    }
+}
+
 pub fn dyn_to_json(v: &DynamicValue) -> serde_json::Value {
     match v {
         DynamicValue::Null => serde_json::Value::Null,

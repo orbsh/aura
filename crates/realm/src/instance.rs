@@ -661,7 +661,7 @@ impl Realm {
                     // ADR-0037 §2: the declared codec crosses with the
                     // call — the node's process carriers speak it.
                     encoding,
-                    args: job.args.clone(),
+                    args: job.args.clone().into(),
                     code,
                 };
                 let result = match conn.sender.send(effector_protocol::Frame::Call(call)) {

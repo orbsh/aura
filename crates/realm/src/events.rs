@@ -75,10 +75,14 @@ impl Realm {
         self_arc: &SharedRealm,
         emitter: Option<&str>,
         event: &str,
-        data: serde_json::Value,
+        data: impl Into<effector_protocol::Payload>,
     ) -> anyhow::Result<()> {
+        // ADR-0009: the plane's currency is the payload, and a `serde_json::Value` is one spelling
+        // of it. An in-process caller converts here, once; a remote booth's bytes arrive as bytes
+        // and are never spelled at all.
+        let data: effector_protocol::Payload = data.into();
         let ephemeral = self_arc.lock().await.is_ephemeral();
-        let local = Self::emit_local(self_arc, emitter, event, data.clone()).await;
+        let local = Self::emit_local(self_arc, emitter, event, &data).await;
 
         // Cloned out from under the lock, then dropped: posting into the parent
         // takes the PARENT's lock, and holding ours across it would be a
@@ -86,11 +90,19 @@ impl Realm {
         let out = { self_arc.lock().await.frames_out.clone() };
         match out {
             Some(out) => {
-                let frame = serde_json::json!({
-                    "kind": crate::frame_path::kind::EMIT,
-                    "event": event,
-                    "data": data,
-                });
+                let frame = effector_protocol::Payload(effector_protocol::PayloadValue::Map(vec![
+                    (
+                        effector_protocol::PayloadValue::Text("kind".to_string()),
+                        effector_protocol::PayloadValue::Text(
+                            crate::frame_path::kind::EMIT.to_string(),
+                        ),
+                    ),
+                    (
+                        effector_protocol::PayloadValue::Text("event".to_string()),
+                        effector_protocol::PayloadValue::Text(event.to_string()),
+                    ),
+                    (effector_protocol::PayloadValue::Text("data".to_string()), data.0),
+                ]));
                 Self::deliver_frame(&out.parent, &out.dispatcher, &out.path, frame).await?;
             }
             // A persistent realm has no dispatcher, and its emits are its own
@@ -125,7 +137,7 @@ impl Realm {
         parent: &SharedRealm,
         dispatcher: &str,
         path: &crate::frame_path::FramePath,
-        mut payload: serde_json::Value,
+        mut payload: effector_protocol::Payload,
     ) -> anyhow::Result<()> {
         let (booth_type, key) = dispatcher.split_once('/').ok_or_else(|| {
             anyhow::anyhow!(
@@ -144,10 +156,13 @@ impl Realm {
 
         // The path is added here, not by the caller: every frame has one, and a
         // payload builder that forgot it would produce a frame from nowhere.
-        let Some(fields) = payload.as_object_mut() else {
-            anyhow::bail!("a job frame is a JSON object carrying `kind` (ADR-0052)");
+        let effector_protocol::PayloadValue::Map(fields) = &mut payload.0 else {
+            anyhow::bail!("a job frame is a map carrying `kind` (ADR-0052)");
         };
-        fields.insert("path".to_string(), path.to_value());
+        fields.push((
+            effector_protocol::PayloadValue::Text("path".to_string()),
+            effector_protocol::Payload::from_json(&path.to_value()).0,
+        ));
         let frame = payload;
 
         let store = {
@@ -182,7 +197,7 @@ impl Realm {
         self_arc: &SharedRealm,
         emitter: Option<&str>,
         event: &str,
-        data: serde_json::Value,
+        data: &effector_protocol::Payload,
     ) -> anyhow::Result<()> {
         let routes = {
             let mut realm = self_arc.lock().await;
@@ -192,7 +207,7 @@ impl Realm {
             // spoke: the venue routed the event, so who sent it is the venue's own knowledge.
             let matched = realm.router.matches(event);
             if matched.is_empty() {
-                realm.dead_events.push(event, data, DeadReason::NoRoute);
+                realm.dead_events.push(event, data.to_json_display(), DeadReason::NoRoute);
                 return Ok(());
             }
             matched
@@ -216,7 +231,7 @@ impl Realm {
             let slices: Vec<InstanceKey> = match &route.resolution {
                 RouteResolution::Singleton => vec![InstanceKey::Singleton],
                 RouteResolution::Field(field) => {
-                    match data.get(field).and_then(|v| v.as_str()) {
+                    match data.get_str(field) {
                         Some(key) if !key.is_empty() => {
                             vec![InstanceKey::Named(key.to_string())]
                         }
@@ -231,7 +246,7 @@ impl Realm {
                             let mut realm = self_arc.lock().await;
                             realm.dead_events.push(
                                 event,
-                                data.clone(),
+                                data.to_json_display(),
                                 DeadReason::MissingKeyField,
                             );
                             continue;
@@ -249,11 +264,11 @@ impl Realm {
                     // zero hits is a legitimate empty fan-out (delivers
                     // nowhere, no dead entry: append per slice is a
                     // backlog write, and there is no slice to write).
-                    let Some(effector) = data.get(probe_field) else {
+                    let Some(effector) = data.field_json(probe_field) else {
                         let mut realm = self_arc.lock().await;
                         realm
                             .dead_events
-                            .push(event, data.clone(), DeadReason::MissingKeyField);
+                            .push(event, data.to_json_display(), DeadReason::MissingKeyField);
                         continue;
                     };
                     let plan = {
@@ -267,7 +282,7 @@ impl Realm {
                         let mut realm = self_arc.lock().await;
                         realm
                             .dead_events
-                            .push(event, data.clone(), DeadReason::BrokenRoute);
+                            .push(event, data.to_json_display(), DeadReason::BrokenRoute);
                         continue;
                     };
                     match store_exec::resolve_scan_targets(
@@ -275,7 +290,7 @@ impl Realm {
                         &plan,
                         collection,
                         index,
-                        effector,
+                        &effector,
                     ) {
                         // ADR-0038 §4(b): a scan that answers no instance reached
                         // nobody — the same class as a payload missing its key
@@ -285,7 +300,7 @@ impl Realm {
                             let mut realm = self_arc.lock().await;
                             realm
                                 .dead_events
-                                .push(event, data.clone(), DeadReason::NoTarget);
+                                .push(event, data.to_json_display(), DeadReason::NoTarget);
                             continue;
                         }
                         Ok(rows) => rows.into_iter().map(InstanceKey::Named).collect(),
@@ -297,7 +312,7 @@ impl Realm {
                             let mut realm = self_arc.lock().await;
                             realm
                                 .dead_events
-                                .push(event, data.clone(), DeadReason::BrokenRoute);
+                                .push(event, data.to_json_display(), DeadReason::BrokenRoute);
                             continue;
                         }
                     }
@@ -360,11 +375,11 @@ impl Realm {
             // loss.
             let event_name = event.to_string();
             let store = realm.mq.clone();
-            if let Err(e) = mq::append(&store, &event_name, &part, &data, emitter) {
+            if let Err(e) = mq::append(&store, &event_name, &part, data, emitter) {
                 eprintln!("mq append failed for {event_name}/{part:?}: {e}");
                 realm
                     .dead_events
-                    .push(event, data.clone(), DeadReason::AppendFailed);
+                    .push(event, data.to_json_display(), DeadReason::AppendFailed);
                 continue;
             }
             // Retention (step 2b follow-up + ADR-0039 §2): min-watermark
@@ -385,7 +400,7 @@ impl Realm {
         // instance's transient queue, drained by one worker per instance (ordered).
         for (booth_type, key, handler) in direct {
             if let Err(e) =
-                Self::deliver_transient(self_arc, &booth_type, &key, handler, event, data.clone(), emitter)
+                Self::deliver_transient(self_arc, &booth_type, &key, handler, event, data, emitter)
                     .await
             {
                 eprintln!("transient delivery failed for {event}/{booth_type}: {e}");
@@ -405,7 +420,7 @@ impl Realm {
         key: &InstanceKey,
         handler: String,
         event: &str,
-        data: serde_json::Value,
+        data: &effector_protocol::Payload,
         emitter: Option<&str>,
     ) -> anyhow::Result<()> {
         let sender = {
@@ -450,7 +465,9 @@ impl Realm {
         };
         let job = crate::TransientJob {
             handler,
-            args: data.clone(),
+            // A transient delivery is a handler call, and `aura_booth`'s handlers take JSON: this
+            // edge spells, by name, rather than pretending the payload is a document.
+            args: data.to_json().map_err(|e| anyhow::anyhow!("{e}"))?,
             event: event.to_string(),
             origin: emitter.map(str::to_string),
         };
@@ -459,7 +476,7 @@ impl Realm {
             let mut realm = self_arc.lock().await;
             realm
                 .dead_events
-                .push(event, data, DeadReason::Shed);
+                .push(event, data.to_json_display(), DeadReason::Shed);
         }
         Ok(())
     }

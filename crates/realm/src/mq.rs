@@ -645,9 +645,11 @@ pub fn append(
     store: &MqStore,
     event: &str,
     part: &InstanceKey,
-    payload: &serde_json::Value,
+    payload: impl Into<effector_protocol::Payload>,
     emitter: Option<&str>,
 ) -> anyhow::Result<u64> {
+    // A row is written from a payload; a caller holding JSON converts once, here.
+    let payload = payload.into();
     let event_id = resolve_event_id(store, event)?;
     let instance_key_id = instance_key_id(store, part)?;
     let seq = head_seq(store, event_id, instance_key_id)? + 1;
@@ -660,20 +662,28 @@ pub fn append(
         },
         &MqData {},
     )?;
-    // Payload → dynamic segment, fully native. The emit chain guarantees
-    // an object top (routing reads the instance key from data fields;
-    // handlers receive objects) — no wrapping convention exists here or
-    // in okm's set_object (its input type IS a map).
-    let map = match payload {
-        serde_json::Value::Object(map) => map,
-        // Unreachable via the emit chain (the emit chain guarantees an
-        // object top); an empty map keeps the conversion total without
-        // inventing a synthetic field.
-        _ => &serde_json::Map::new(),
-    };
+    // Payload → dynamic segment, fully native (effector ADR-0009: the payload is a CBOR value, so a
+    // byte string lands as bytes). The emit chain guarantees an object top (routing reads the
+    // instance key from data fields; handlers receive objects) — no wrapping convention exists here
+    // or in okm's set_object (its input type IS a map).
+    // A row's top is a map; a payload that is not one still lands as an empty row rather than
+    // failing the write — the emit chain guarantees the map (routing reads fields, handlers receive
+    // objects), so a non-map here is a caller that skipped the chain, and an empty row keeps that
+    // conversion total without inventing a synthetic field.
+    let entries: &Vec<(effector_protocol::PayloadValue, effector_protocol::PayloadValue)> =
+        match &payload.0 {
+            effector_protocol::PayloadValue::Map(entries) => entries,
+            _ => &Vec::new(),
+        };
     let mut obj = std::collections::BTreeMap::new();
-    for (k, v) in map {
-        obj.insert(k.clone(), json_to_dyn(v));
+    for (k, v) in entries {
+        let effector_protocol::PayloadValue::Text(name) = k else {
+            anyhow::bail!("a payload key that is not text has no row");
+        };
+        obj.insert(
+            name.clone(),
+            crate::value::payload_to_dyn(&effector_protocol::Payload(v.clone()))?,
+        );
     }
     // WHO SPOKE, beside WHAT was said: the emitter is a property of the message, so it rides the
     // message — one row, one write, one read, and no second table to keep in step with compaction.

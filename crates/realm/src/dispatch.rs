@@ -1001,7 +1001,7 @@ impl<'a> Dispatch<'a> {
                 "ops": ops,
             });
             let path = crate::frame_path::FramePath::whole(job.id.clone());
-            crate::Realm::deliver_frame(&out.parent, &out.dispatcher, &path, end).await?;
+            crate::Realm::deliver_frame(&out.parent, &out.dispatcher, &path, end.into()).await?;
         }
 
         match (inside, destroyed) {
@@ -1182,7 +1182,7 @@ impl<'a> Dispatch<'a> {
                 payload["kind"]
             );
         };
-        crate::Realm::deliver_frame(&out.parent, &out.dispatcher, &out.path, payload).await
+        crate::Realm::deliver_frame(&out.parent, &out.dispatcher, &out.path, payload.into()).await
     }
 
     async fn call_once(
@@ -1197,7 +1197,9 @@ impl<'a> Dispatch<'a> {
             None,
             step.target.clone(),
             &step.op.call.entry,
-            step.op.call.args.clone(),
+            // The call itself still speaks JSON (aura_booth's handlers do); the envelope is
+            // already a payload, so this edge spells — by name, once.
+            step.op.call.args.to_json().map_err(|e| anyhow::anyhow!("{e}"))?,
         )
         .await?;
         match slot.wait().await? {

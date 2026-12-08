@@ -122,6 +122,43 @@ async fn durable_writes_a_row() {
     assert_eq!(rows.len(), 1, "a durable delivery must keep its row");
 }
 
+/// The decorator's kw crosses the carrier boundary as a receive entry, and the engine gives that
+/// receive the transient keeping — the script-side half of the same declaration.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_python_declaration_reaches_the_route_as_transient() {
+    const SCRIPT: &str = r#"
+@on("ui:py_click", key="device", transient=True)
+def click(args):
+    return {"ok": True}
+"#;
+    let engine = Engine::start(&Default::default())
+        .await
+        .expect("engine boot");
+    let booth = BoothType::script("py_ui", "python", SCRIPT);
+    let schema = aura_realm::introspect_schema(&booth)
+        .await
+        .expect("the python carrier declares a schema");
+    assert_eq!(
+        schema["receives"]["ui:py_click"]["transient"],
+        json!(true),
+        "the decorator's transient must reach the interface schema: {schema}"
+    );
+
+    engine.register(booth).await.unwrap();
+    Realm::emit(&engine.realm, None, "ui:py_click", json!({"device": "d1"}))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
+    let store = engine.realm.lock().await.mq.clone();
+    let rows = mq::backlog(&store, "ui:py_click", &mq::InstanceKey::Named("d1".into()), 0).unwrap();
+    assert!(
+        rows.is_empty(),
+        "a transient python delivery wrote a row: {rows:?}"
+    );
+}
+
 /// One event, two subscribers, two keepings: the durable booth gets the row, the transient booth
 /// gets a job, and each handler runs once. This is the shape the ADR allows — the class is the
 /// route's, not the event's.

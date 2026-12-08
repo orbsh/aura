@@ -66,8 +66,8 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 
 ## The transient tier — ADR-0058, decided 2026-12-07
 
-- [ ] A transient delivery class — `delivery: transient` on the receive declaration; the instance queue orders it; no MQData row, no cursor, no replay; a miss is counted and the dead ring may observe it
-- [ ] Session residency — `residency: session` on a booth type: the instance's own state is the session's and eviction loses it; declared collections stay durable; the registry shows the class, and an eviction test pins the loss
+- [x] A transient delivery class — `delivery: transient` on the receive declaration; the instance queue orders it; no MQData row, no cursor, no replay; a miss is counted and the dead ring may observe it
+- [x] Session residency — `residency: session` on a booth type: the instance's own state is the session's and eviction loses it; declared collections stay durable; the registry shows the class, and an eviction test pins the loss
 - [ ] Fan-out stays the gateway's — aura grows no connection registry; a UI broadcast is an address prism resolves (`all` / `auth`) or N deliveries when each device's frame differs
 - [ ] Per-instance causal order; a bounded writer per connection that closes on overflow — no middle-drop, no automatic resync
 - [ ] Open — the MVVM API: slots, signals, views, and where the view function runs; the state's home follows the function's home

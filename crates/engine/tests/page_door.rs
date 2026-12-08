@@ -487,3 +487,57 @@ async fn rows_enter_and_leave_by_keyed_ops() {
     assert_eq!(ops[1]["data"]["id"], "c");
     assert_eq!(ops[1]["slot"], slot);
 }
+
+/// A turn ends the previous drawing, rows included: the slot it appended into is read by a tree
+/// that is gone, so its rows are taken out by the id they carry — not left in the renderer's table.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_turn_retracts_the_previous_drawings_rows() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_rows2", "python", ROWS_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    let go = |path: &'static str| {
+        let realm = engine.realm.clone();
+        async move {
+            Realm::emit(
+                &realm,
+                None,
+                "ui:location",
+                json!({"device": "d1", "data": {"path": path}}),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    go("/rows").await;
+    settle(&seen, 1).await;
+    let first = {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        (
+            ops[0]["slot"].as_str().expect("the list slot").to_string(),
+            ops[0]["data"]["id"].as_str().unwrap().to_string(),
+        )
+    };
+
+    go("/rows").await;
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    assert_eq!(ops[0]["action"], "remove");
+    assert_eq!(ops[0]["slot"], first.0, "the rows leave the slot they were put in");
+    assert_eq!(ops[0]["id"], "a");
+    assert_eq!(ops[1]["action"], "remove");
+    assert_eq!(ops[1]["id"], "b");
+    assert_eq!(ops[2]["action"], "append", "then the new drawing fills its own: {ops:?}");
+    let second = ops[2]["slot"].as_str().unwrap();
+    assert_ne!(second, first.0, "a drawing takes a name nothing else used");
+    assert_eq!(ops[4]["action"], "create");
+    assert_eq!(ops[4]["data"]["children"][0]["source"]["slot"], second);
+    assert_eq!(first.1, "a");
+}

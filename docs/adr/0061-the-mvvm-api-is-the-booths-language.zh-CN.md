@@ -57,4 +57,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **岛屿作用域（§2，ADR-0059 §4）。** `@island` 标记组件、`mount(component, key=…)` 渲染一个实例；槽前缀是页面路径加上实例键（嵌套岛接在父岛名下），所以同一个组件挂两次不会共用槽。`dispose()` 终止这个实例的绘制，翻页时上一版绘制所挂的岛随之销毁——落点也是这么处理的。测试：effector `py_islands`、aura `page_door`（销毁的实例不再绘制，活着的仍写自己那个命名空间下的槽）。
 - **字段级更新（effector + fluxen）。** 由 signal 供给的值节点在 wire 形状里留当时的值并记住那个 signal；对页面答案的树走一遍，把这种字段变成 `(槽, JSON Pointer)` 加一个订阅。变更只发一条落在该字段上的 `patch`——渲染端就地应用，所以子树不重发，节点保留焦点、滚动与动画。这里没有比较；编译时就知道地址。翻页时丢掉这一版绘制的绑定。测试：aura `page_door`（`a_signal_in_a_drawn_field_patches_that_field_alone`）、fluxen `a_field_patch_rewrites_one_value_inside_the_layout`。
 - **行按 id 增删（effector）。** `tiles(rows=signal, view=…)` 是列表形态：槽名由场地给，绘制阶段在读它的树之前逐行 `append`，行的 signal 变化时，离开的 id 发 `remove`、到达的 id 发 `append`——留下来的行就是渲染端已经画过的那个节点。测试：aura `page_door`（`rows_enter_and_leave_by_keyed_ops`）。
-- **未落地：** 结构降级的其余部分——重排编译到 `move`、条件分支的替换单位（编译期选定的命名槽）、列表槽的生命周期（每次绘制取新名字，所以上一版的行留在渲染端的列表表里），以及 claim 索引的 not-found 视图。
+- **一次绘制的行随它结束（effector）。** 翻页时把上一版绘制追加过的每个 id 都撤回，然后新绘制才填自己的槽——绘制知道它放了什么进去，所以没有行活过读它的那棵树。测试：aura `page_door`（`a_turn_retracts_the_previous_drawings_rows`）。
+- **未落地：** 结构降级的其余部分——重排编译到 `move`；条件分支的替换单位（编译期选定的命名槽）；槽名本身的回收（行已经撤了，但渲染端的列表表每个绘制名仍留一个空条目——wire 上没有「丢弃一个列表槽」的操作）；以及 claim 索引的 not-found 视图。

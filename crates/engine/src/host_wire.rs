@@ -162,6 +162,8 @@ pub async fn resolve_host_call(
                 .await
                 .map_err(|e| format!("ctx.dispatch: the door's thread is gone: {e}"))?;
             let outcome = joined.map_err(|e| format!("ctx.dispatch: {e:#}"))?;
+            // The wire face's answer is JSON, and so is the door's outcome (ADR-0009: a Value
+            // exists only where the consumer's language is serde_json). This is that edge.
             outcome.to_json().map_err(|e| format!("ctx.dispatch: {e:#}"))
         }
         // ADR-0016 §3b over the wire: the remote booth asks the control plane's wheel

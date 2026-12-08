@@ -272,6 +272,8 @@ impl Realm {
                     let outcome = door
                         .run(&job)
                         .map_err(|e| anyhow::anyhow!("ctx.dispatch: {e:#}"))?;
+                    // The host fn's face is JSON (ADR-0009: a Value exists only where the
+                    // consumer's language is serde_json). This is that edge, named.
                     outcome.to_json()
                 }) as HostFn,
             );

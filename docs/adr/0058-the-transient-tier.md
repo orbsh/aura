@@ -60,7 +60,7 @@ Per connection, the gateway's writer is bounded. On overflow it closes the conne
 
 ## Not decided here
 
-- **The MVVM API.** Slots, signals, views, and where the view function runs. The state's home follows the function's home, so that record decides it; this one only makes a home possible.
+- **The MVVM API.** Decided in ADR-0061: a library in the booth's language over ctx, published by the carrier; the view function runs in the session, next to the state, and aura learns nothing.
 - **A wildcard on a transient route.** The closed-set rule (ADR-0038) exists to protect watermarks; with no row there is no watermark, but the resolve shape still decides targets. The next record may settle it or keep wildcards durable-only.
 - **The gate.** ADR-0057's gate is the venue's and should apply to a transient delivery unchanged; this record does not restate it.
 

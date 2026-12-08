@@ -58,4 +58,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **字段级更新（effector + fluxen）。** 由 signal 供给的值节点在 wire 形状里留当时的值并记住那个 signal；对页面答案的树走一遍，把这种字段变成 `(槽, JSON Pointer)` 加一个订阅。变更只发一条落在该字段上的 `patch`——渲染端就地应用，所以子树不重发，节点保留焦点、滚动与动画。这里没有比较；编译时就知道地址。翻页时丢掉这一版绘制的绑定。测试：aura `page_door`（`a_signal_in_a_drawn_field_patches_that_field_alone`）、fluxen `a_field_patch_rewrites_one_value_inside_the_layout`。
 - **行按 id 增删（effector）。** `tiles(rows=signal, view=…)` 是列表形态：槽名由场地给，绘制阶段在读它的树之前逐行 `append`，行的 signal 变化时，离开的 id 发 `remove`、到达的 id 发 `append`——留下来的行就是渲染端已经画过的那个节点。测试：aura `page_door`（`rows_enter_and_leave_by_keyed_ops`）。
 - **一次绘制的槽随它结束（effector + fluxen）。** 翻页时把它创建的列表槽 `drop` 掉（fluxen ADR 0058）：行本来就随树走了，现在名字也离开渲染端的表，所以一次会话不会每个导航留一个条目。测试：aura `page_door`（`a_turn_drops_the_previous_drawings_slots`）、fluxen `a_drop_ends_a_slots_life`。
-- **未落地：** 结构降级的其余部分——重排编译到 `move`；条件分支的替换单位（编译期选定的命名槽）；`data`/`vals` 两个域的 `drop`（操作里写了域，但还没有生产者发，所以这两张表仍会积累）；以及 claim 索引的 not-found 视图。
+- **一次绘制写了什么，就收回什么（effector）。** 绑定记录自己是不是「绘制期间」建的：翻页时丢掉这类绑定及其槽，保留模块级的 `at`（那是会话的，每次翻页重画一次），并把页面自己 `set` 过的槽记下来，下一次翻页一并丢弃。测试：aura `page_door`（`a_turn_retires_the_slots_the_drawing_wrote`）。
+- **未落地：** 结构降级的其余部分——重排编译到 `move`；条件分支的替换单位（编译期选定的命名槽）；`vals` 域的 `drop`（本 SDK 不写 local 域的 sink，所以那张表没有需要退休的生产者）；以及 claim 索引的 not-found 视图。

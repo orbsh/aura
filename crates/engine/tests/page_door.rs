@@ -540,3 +540,63 @@ async fn a_turn_drops_the_previous_drawings_slots() {
     assert_eq!(ops[3]["data"]["children"][0]["source"]["slot"], second);
     assert_eq!(first.1, "a");
 }
+
+/// A turn replaces the drawing, so it ends what THAT DRAWING wrote: the slots the page's own `set`
+/// ops named leave the renderer's table. A module-level `at` binding is the session's, not the
+/// drawing's — it is kept and repainted once, however many navigations went by.
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_turn_retires_the_slots_the_drawing_wrote() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_sig2", "python", SIGNAL_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    let go = || {
+        let realm = engine.realm.clone();
+        async move {
+            Realm::emit(
+                &realm,
+                None,
+                "ui:location",
+                json!({"device": "d1", "data": {"path": "/chat"}}),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    go().await;
+    settle(&seen, 1).await;
+    go().await;
+    settle(&seen, 2).await;
+
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    let dropped: Vec<&str> = ops
+        .iter()
+        .filter(|op| op["action"] == "drop")
+        .map(|op| {
+            assert_eq!(op["kind"], "data", "these are data slots: {op:?}");
+            op["slot"].as_str().unwrap_or_default()
+        })
+        .collect();
+    assert!(
+        dropped.contains(&"chat.title"),
+        "the slot the page wrote leaves with its drawing: {ops:?}"
+    );
+    assert!(
+        !dropped.contains(&"counter.count"),
+        "a module-level binding is the session's, so its slot stays: {ops:?}"
+    );
+    let repainted = ops
+        .iter()
+        .filter(|op| op["action"] == "set" && op["slot"] == "counter.count")
+        .count();
+    assert_eq!(
+        repainted, 1,
+        "the new drawing paints its binding once, not once per navigation: {ops:?}"
+    );
+}

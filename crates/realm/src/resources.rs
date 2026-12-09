@@ -37,10 +37,25 @@ const SECRET: u64 = 1;
 /// one blob and answers an ETag, `archive` is an incremental repository (rustic, or anything else
 /// that keeps snapshots in a store) and answers a snapshot id.
 ///
+/// `sql` is the odd one and the reason it is a KIND rather than a fourth file flavour: nothing is
+/// transferred. The grant names a REMOTE DATABASE (PostgreSQL, and only PostgreSQL), the node runs a
+/// statement on it and answers rows, and the venue composes no tenant prefix because a database is
+/// not a bucket. What a booth does with the rows is its own business logic (ADR-0050).
+///
 /// `image` is not here: what a container IS belongs to the environment the node declares, not to the
 /// data a script reads. `volume` is not here either: "a directory that outlives the call" is a
-/// node-local cache policy, not something a row can describe.
-pub const KINDS: [&str; 3] = ["git", "object", "archive"];
+/// node-local cache policy, not something a row can describe. `mysql` is refused by name — another
+/// wire protocol and a vocabulary nobody wants to reconcile; `sqlite` and `duckdb` are refused
+/// because a local database is a mount (its file, tablespace and CPU share are the node's).
+pub const KINDS: [&str; 4] = ["git", "object", "archive", "sql"];
+
+/// The one kind whose reach is not a path under a bucket. Its `base` is the server the operator
+/// declared and the credential carries the DSN, so there is no `<tenant>/<kind>` prefix to join — the
+/// database's own roles say who may read what, which is the same answer the file kinds give with a
+/// per-tenant prefix.
+fn is_remote(kind: &str) -> bool {
+    kind == "sql"
+}
 
 /// The registry: two tables in two framework namespaces.
 ///
@@ -271,6 +286,11 @@ impl Registry {
             // it saved something.
             anyhow::bail!("the `{kind}` grant is read-only");
         }
+        if is_remote(kind) && row.get("secret").and_then(Value::as_u64).unwrap_or(0) == 0 {
+            // A database with no DSN reaches nothing: refusing at the material is the same place the
+            // file kinds refuse a grant with no base, and it names what is missing.
+            anyhow::bail!("a `{kind}` grant needs a credential: a `postgres://user:…@host:port/db` DSN");
+        }
         let mut credential = None;
         if row.get("secret").and_then(Value::as_u64).unwrap_or(0) != 0 {
             let entry = self.exec(
@@ -284,8 +304,15 @@ impl Registry {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string);
         }
+        let base = if is_remote(kind) {
+            // Not a bucket: the granted server, as declared. `tenant` was checked above and is the
+            // ACCOUNT the turn runs for, which stays the venue's fact rather than part of an address.
+            text("base")
+        } else {
+            format!("{}/{}/{}", text("base"), tenant, kind)
+        };
         Ok(Material {
-            base: format!("{}/{}/{}", text("base"), tenant, kind),
+            base,
             credential,
             mode,
         })
@@ -343,8 +370,8 @@ mod tests {
     }
 
     #[test]
-    fn the_kinds_are_three_mechanisms_and_an_unknown_one_is_refused_by_name() {
-        assert_eq!(KINDS, ["git", "object", "archive"]);
+    fn the_kinds_are_four_mechanisms_and_an_unknown_one_is_refused_by_name() {
+        assert_eq!(KINDS, ["git", "object", "archive", "sql"]);
         let registry = Registry::new(MqStore::mem()).expect("a mem store takes the schemas");
         let err = registry
             .declare("image", &grant("s3://bucket", Mode::ReadOnly), 1)

@@ -124,21 +124,19 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] Phases 7 and 8 promised more than the split allows — restated the same day (see Milestone B)
 - [x] A gated WILDCARD is unreachable from scripts — 2026-11-21: `wildcard_receives` entries are objects carrying their knobs (`{"pattern": …, "auth": true}`), the carriers emit that shape (`(on "ui:*" (hash "auth" #t) h)`, `@on("ui:*", auth=True)`), and the bare pattern string still reads as the zero-knob declaration. The classification is now `ends_with('*')` rather than `ends_with(".*")`, so a `ui:*` wildcard is a wildcard at all — it used to land in `receives` as a literal name that could never match. `wildcard_gate_declared.rs` (aura) and `steel_wildcard_keeps_its_declared_gate` (effector) pin the route's gate, not the schema's
 
-## Ideas — undecided
-
-- [ ] A database as a resource — the shape is settled (2026-12-09), the mechanism is not built. It is an
-  **external resource, not the venue's store**: `ctx.resource({op, kind, remote})` hands the booth a SQL
-  surface, the node holds the connection and the credential, and the script installs no driver. That is
-  the whole point — a cloud database the user already pays for, an analytical store, or a language whose
-  SQL story is awkward (steel, score) reaches SQL through the same grant the file kinds use, so the script
-  names what it wants instead of carrying a client. **What the booth does with the rows is its own business
-  logic; the venue does not arbitrate it.** Ordering is therefore not a venue question: two booths writing
-  one row is rare, and when it happens the answer belongs to the upstream database — its isolation level
-  and its constraints — exactly as it would for a client the booth had opened itself. RLS says who may
-  touch a row; who goes first is the database's, and the venue promises nothing it does not implement.
-  Still to build: `sql` joins the kind list (`crates/realm/src/resources.rs:43`, today `git | object |
-  archive`), the grant carries what the node needs to open the connection (base, mode, credential — the
-  same `(kind) → {base, mode, credential}` row), and the op surface gains `query` answering rows as JSON.
-  The file kinds transfer a path and the store remembers; this one transfers a connection and the database
-  remembers — the second half of that sentence is why it is a distinct kind rather than a fourth file
-  flavour
+- [x] A database as a resource — built 2026-12-09 (ADR-0062). It is an **external resource, not the
+  venue's store**: `ctx.resource({op: "query", kind: "sql", sql, params?})` runs one statement on a
+  granted PostgreSQL and answers `{columns, rows, rows_affected}`; the node holds the connection and
+  the credential, and the script installs no driver. That is the point — a cloud database the user
+  already pays for, an analytical store, or a language whose SQL story is awkward (steel, score)
+  reaches SQL through the same grant the file kinds use. **What the booth does with the rows is its
+  own business logic; the venue does not arbitrate it.** The ordering question that kept this open is
+  answered by not owning it: two booths writing one row is rare, and when it happens the answer
+  belongs to the upstream database — its isolation level and its constraints — exactly as it would for
+  a client the booth had opened itself. MySQL is refused by name (another wire, another vocabulary);
+  SQLite and DuckDB are refused because a local database is a mount — its file, tablespace and CPU
+  share are the node's, not a grant row's. Landing: `sql` in `KINDS` (realm + protocol), `query` as
+  the third verb with `sql`/`params`, `ro` enforced by a READ ONLY transaction (the server refuses the
+  write), and `crates/runtime/src/sql.rs` speaking the protocol over rustls. Verified against a real
+  PostgreSQL 18.7 through both faces. Not built: the WIRE face (a booth asking the node directly) —
+  the file kinds do not have one either — and a `numeric` column mapping (refused with a cast hint)

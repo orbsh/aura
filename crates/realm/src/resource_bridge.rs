@@ -14,6 +14,7 @@
 use crate::resources::{Mode, Registry};
 use aura_booth::ResourceOp;
 use effector_runtime::resource::{self, Spec};
+use effector_runtime::sql;
 use std::path::{Path, PathBuf};
 
 /// Where materialised data lands for the venue's own executions.
@@ -77,6 +78,17 @@ pub fn ask(
         base: material.base,
         credential: material.credential,
     };
+    // A database is asked, not moved: no mount, no path, no transfer — the node runs the statement
+    // and hands back rows (ADR-0050). The mode decides whether the transaction may write, and the
+    // SERVER enforces it.
+    if op.op == "query" {
+        let statement = op.sql.as_deref().unwrap_or_default();
+        // The whole chain, not just this file's context: a database's refusal ("cannot execute
+        // CREATE TABLE in a read-only transaction") is the sentence that tells the script what to
+        // do, and `{}` would print only "sql: <statement>".
+        return sql::query(&spec, &reach, statement, &op.params, cancel)
+            .map_err(|e| format!("{e:#}"));
+    }
     let mount = op.mount.as_deref().map(Path::new);
     let root = root();
     let path = resource::ensure(&spec, &reach, &op.remote, mount, &root, cancel)
@@ -252,5 +264,69 @@ mod tests {
         .expect("parses");
         let err = ask(&registry, Some("alice"), &op, None).unwrap_err();
         assert!(err.contains("read-only"), "{err}");
+    }
+
+    /// A `sql` grant, end to end through the venue's own face: declared, given a DSN, asked with a
+    /// statement, answered with rows. `PG_TEST_DSN` is the database; without it the test says so.
+    #[test]
+    fn a_sql_grant_answers_rows_and_its_base_is_not_a_bucket_path() {
+        let Some(dsn) = std::env::var("PG_TEST_DSN").ok().filter(|s| !s.is_empty()) else {
+            eprintln!("PG_TEST_DSN is not set — the live half of the sql grant did not run");
+            return;
+        };
+        let registry = Registry::new(MqStore::mem()).expect("a mem store takes the schemas");
+        let grant = Grant {
+            desc: "the team's own database".into(),
+            base: "127.0.0.1:5432".into(),
+            mode: Mode::ReadOnly,
+            secret_name: "pg".into(),
+        };
+        registry.declare("sql", &grant, 1).expect("declared");
+        registry.secret("sql", &dsn).expect("the DSN stored");
+
+        // The material's base is the SERVER, not `<base>/<tenant>/<kind>`: a database is not a bucket
+        // and there is no prefix this venue may compose for it.
+        let material = registry.material("alice", "sql", false).expect("minted");
+        assert_eq!(material.base, "127.0.0.1:5432");
+        assert!(material.credential.is_some());
+
+        let op = ResourceOp::parse(&serde_json::json!({
+            "op": "query", "kind": "sql",
+            "sql": "select $1::int as n, current_database() as db", "params": [7]
+        }))
+        .expect("parses");
+        let answer = ask(&registry, Some("alice"), &op, None).expect("the venue answers");
+        let answer: serde_json::Value = serde_json::from_str(&answer).expect("json");
+        assert_eq!(answer["rows"][0]["n"], serde_json::json!(7));
+        assert!(answer["rows"][0]["db"].is_string(), "{answer}");
+
+        // And a write on a read-only grant is the DATABASE's refusal, heard through this face.
+        let write = ResourceOp::parse(&serde_json::json!({
+            "op": "query", "kind": "sql", "sql": "create table nope (n int)"
+        }))
+        .expect("parses");
+        let err = ask(&registry, Some("alice"), &write, None).unwrap_err();
+        assert!(err.contains("read-only transaction"), "{err}");
+    }
+
+    /// A `sql` grant with no credential reaches nothing, and says which field is missing rather than
+    /// failing later inside a driver with a DSN-shaped hole.
+    #[test]
+    fn a_sql_grant_with_no_dsn_is_refused_when_it_is_minted() {
+        let registry = Registry::new(MqStore::mem()).expect("a mem store takes the schemas");
+        registry
+            .declare(
+                "sql",
+                &Grant {
+                    desc: String::new(),
+                    base: "127.0.0.1:5432".into(),
+                    mode: Mode::ReadOnly,
+                    secret_name: String::new(),
+                },
+                1,
+            )
+            .expect("declared");
+        let err = registry.material("alice", "sql", false).unwrap_err().to_string();
+        assert!(err.contains("needs a credential"), "{err}");
     }
 }

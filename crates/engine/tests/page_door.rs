@@ -546,6 +546,67 @@ async fn a_turn_drops_the_previous_drawings_slots() {
     assert_eq!(first.1, "a");
 }
 
+/// The same rule for the LOCAL plane: a `scope: local` channel builds a signal in the renderer's
+/// `vals` table, and nothing else ever names it again — so the drawing that asked gives the name
+/// back when the next turn replaces it (fluxen ADR 0058, aura ADR-0061 §lowering).
+const VALS_SCRIPT: &str = r#"
+@page("/card")
+def card(where):
+    return [create(frame(text("held"),
+                         source={"slot": "card.state", "scope": "local"}))]
+"#;
+
+#[cfg(feature = "python")]
+#[tokio::test]
+async fn a_turn_drops_the_local_names_the_drawing_asked_for() {
+    let engine = Engine::start(&config()).await.unwrap();
+    engine
+        .register(BoothType::script("py_vals", "python", VALS_SCRIPT))
+        .await
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    engine.register(sink("ui:view", seen.clone())).await.unwrap();
+
+    let go = || {
+        let realm = engine.realm.clone();
+        async move {
+            Realm::emit(
+                &realm,
+                None,
+                "ui:location",
+                json!({"device": "d1", "data": {"path": "/card"}}),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    go().await;
+    settle(&seen, 1).await;
+    // The first drawing asks for the name and names it in the tree it sends.
+    {
+        let seen = seen.lock().unwrap();
+        let ops = seen[0]["data"].as_array().expect("an action list");
+        assert!(
+            ops.iter().all(|op| op["kind"] != json!("value")),
+            "nothing was retired on the first turn: {ops:?}"
+        );
+        let tree = ops
+            .iter()
+            .find(|op| op["action"] == "create")
+            .expect("the drawing creates its layout");
+        assert_eq!(tree["data"]["source"]["scope"], json!("local"));
+        assert_eq!(tree["data"]["source"]["slot"], json!("card.state"));
+    }
+
+    go().await;
+    settle(&seen, 2).await;
+    let seen = seen.lock().unwrap();
+    let ops = seen[1]["data"].as_array().expect("an action list");
+    assert_eq!(ops[0]["action"], "drop", "the previous drawing's name leaves: {ops:?}");
+    assert_eq!(ops[0]["kind"], "value");
+    assert_eq!(ops[0]["slot"], "card.state");
+}
+
 /// A turn replaces the drawing, so it ends what THAT DRAWING wrote: the slots the page's own `set`
 /// ops named leave the renderer's table. A module-level `at` binding is the session's, not the
 /// drawing's — it is kept and repainted once, however many navigations went by.

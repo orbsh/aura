@@ -81,7 +81,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 - [x] What a drawing writes, it takes back — the page's own `set` slots (and those of a binding made WHILE drawing) are dropped at the next turn; a module-level `at` is the session's and is kept, repainted once per turn. aura `a_turn_retires_the_slots_the_drawing_wrote`
 - [x] A reorder compiles to `move` — the delta plans the order the wire's own ops leave behind and emits one move per row out of place, positioned from the head on the list with that row lifted out. aura `a_reorder_compiles_to_one_move`
 - [x] A conditional is a region — `when(cond, then, otherwise=…)` allocates a slot at the page's build time and fills it with the chosen branch before the tree that reads it; a swap is ONE `set` of that slot. Both branches are required: a branchless conditional is a sometimes-append, a different compile. aura `a_conditional_swaps_one_slot`
-- [ ] The frame lowering: what is still open — `drop` for the `vals` domain (this SDK writes no local-scope sink, so that table has no producer to retire)
+- [x] The frame lowering: the local plane's names — a `scope: local` source/sink is the only ask that reaches the renderer's `vals` table and it lives in the tree, not in an op, so the draw pass records the names and the next turn drops them (`kind: "value"`). aura `a_turn_drops_the_local_names_the_drawing_asked_for`
 
 ## Routing and the MVVM scope — ADR-0059, decided 2026-12-07
 

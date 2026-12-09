@@ -174,7 +174,8 @@ impl Realm {
         // job from the instance queue and run it.
         let spawn_realm = self_arc.clone();
         let spawn_target = target.clone();
-        tokio::spawn(async move {
+        let tasks = spawn_realm.lock().await.tasks.clone();
+        tasks.spawn(async move {
             let job = {
                 let mut r = spawn_realm.lock().await;
                 r.instances
@@ -261,7 +262,8 @@ impl Realm {
                     // Spawn the consumer that drains this job (submit's
                     // per-job consumer shape).
                     let spawn_realm = self_arc.clone();
-                    tokio::spawn(async move {
+                    let tasks = spawn_realm.lock().await.tasks.clone();
+                    tasks.spawn(async move {
                         let job = {
                             let mut r = spawn_realm.lock().await;
                             r.instances
@@ -283,7 +285,8 @@ impl Realm {
                     // other entry to the same machinery — hands the
                     // cursor the envelope unchanged.
                     let (value_tx, value_rx) = tokio::sync::oneshot::channel();
-                    tokio::spawn(async move {
+                    let tasks = self_arc.lock().await.tasks.clone();
+                    tasks.spawn(async move {
                         let out = match reply_rx.await {
                             Ok(Ok(v)) => aura_booth::Envelope::unwrap_terminal(v),
                             Ok(Err(e)) => Err(e),
@@ -322,7 +325,8 @@ impl Realm {
         let resolve_id = call_id.clone();
         {
             let realm = self_arc.clone();
-            tokio::spawn(async move {
+            let tasks = realm.lock().await.tasks.clone();
+            tasks.spawn(async move {
                 let rx = Self::submit(&realm, target, &handler, args).await;
                 if let Ok(rx) = rx {
                     if let Ok(result) = rx.await {

@@ -441,7 +441,10 @@ impl Realm {
                         booth_type: booth_type.to_string(),
                         key: booth_key,
                     };
-                    tokio::spawn(async move {
+                    // The guard above holds the registry: locking `self_arc` again here would
+                    // deadlock the very task that owns the lock.
+                    let tasks = realm.tasks.clone();
+                    tasks.spawn(async move {
                         while let Some(job) = rx.recv().await {
                             let Some(realm) = std::sync::Weak::upgrade(&weak) else {
                                 break;

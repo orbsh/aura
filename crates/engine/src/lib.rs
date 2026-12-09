@@ -25,6 +25,28 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// End the engine's tasks and release its stores.
+    ///
+    /// Dropping an `Engine` stops NOTHING by itself: every realm task holds `Arc`s of the mq store,
+    /// and fjall allows one writer per path — a second `start` in the same process fails `Locked`
+    /// while the first engine's tasks are still running. This is the counterpart to `start`: abort
+    /// each realm's tasks, wait for what they captured to be dropped, then let the value go.
+    ///
+    /// It is a stop, not a drain: a frame in flight is aborted, not awaited. A process that means to
+    /// serve again after this has no in-memory state to carry — the store is the truth.
+    pub async fn stop(self) {
+        let names = self.realm_set.live().await.unwrap_or_default();
+        for name in names {
+            if let Ok(named) = self.realm_set.open(&name).await {
+                let tasks = named.realm().lock().await.tasks.clone();
+                tasks.shutdown().await;
+            }
+        }
+        let tasks = self.realm.lock().await.tasks.clone();
+        tasks.shutdown().await;
+        drop(self);
+    }
+
     /// Start the engine: resolve the state store from config, spawn the
     /// idle evictor. Boot errors on engine/feature mismatches (PLAN Phase 4
     /// matrix: an engine chosen without its feature compiled in fails at
@@ -54,7 +76,8 @@ impl Engine {
         let main = realm_set.open(&config.realm).await?;
         let realm: SharedRealm = main.realm();
         let main_store = main.store();
-        Realm::spawn_evictor(&realm);
+        let realm_tasks = realm.lock().await.tasks.clone();
+        Realm::spawn_evictor(&realm, &realm_tasks);
         // Boot reload (Phase 4.5b): persisted script booths re-register from
         // the meta store — definitions outlive the process.
         let engine = Self {

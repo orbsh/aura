@@ -35,6 +35,7 @@ pub mod resource_bridge;
 pub mod resources;
 pub mod store_exec;
 pub mod timer;
+pub mod tasks;
 pub mod timer_entry;
 pub mod value;
 
@@ -171,6 +172,9 @@ pub struct Realm {
     /// realm minted for a job: a temporary realm cannot mint another, and the
     /// absent key is what says so.
     pub door: Option<Arc<crate::dispatch::Door>>,
+    /// Every task this realm spawned. Held so a shutdown can end them and release what they
+    /// captured — a realm whose tasks outlive it keeps its store locked (`tasks::Tasks`).
+    pub tasks: Arc<crate::tasks::Tasks>,
 }
 
 pub(crate) async fn dispatch_call(

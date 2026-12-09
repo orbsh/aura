@@ -152,6 +152,7 @@ impl Realm {
             // Placeholder; the real handle lands right after the realm
             // is wrapped in its Arc (the driver needs the SharedRealm).
             timers: timer::TimerHandle::detached(),
+            tasks: crate::tasks::Tasks::new(),
         })
     }
 
@@ -263,7 +264,10 @@ impl Realm {
             // unconsumed backlog (scale-to-zero keeps triggers alive).
             let consumer_realm = self_arc.clone();
             let consumer_id = id.clone();
-            tokio::spawn(async move {
+            // The registry comes from `self`, NOT from locking `self_arc`: this method is called
+            // with the realm lock already held, and a second lock on the same mutex is a deadlock.
+            let tasks = self.tasks.clone();
+            tasks.spawn(async move {
                 // One pass over ALL bound queues per cycle. (The earlier
                 // shape — a `for` over subs wrapping an infinite `loop`
                 // per subscription — starved every queue but the first
@@ -1331,7 +1335,8 @@ impl Realm {
         {
             let realm = self_arc.clone();
             let target2 = target.clone();
-            tokio::spawn(async move {
+            let tasks = realm.lock().await.tasks.clone();
+            tasks.spawn(async move {
                 let job = {
                     let mut r = realm.lock().await;
                     let inst = r
@@ -1418,7 +1423,7 @@ impl Realm {
         evicted
     }
 
-    pub fn spawn_evictor(realm: &SharedRealm) {
+    pub fn spawn_evictor(realm: &SharedRealm, tasks: &std::sync::Arc<crate::tasks::Tasks>) {
         // Evictor task (post-ADR-0016-revision): idle eviction is fully
         // timer-driven — the wheel's reclaim entries fire `evict_instance`
         // on expiry (idle measured from job completion), so the O(instances)
@@ -1427,8 +1432,9 @@ impl Realm {
         // (ADR-0035: a crashed child must not hold its instance resident
         // until the next call fails — the slot is a cache entry whose
         // process died; sweep reaps it and the next call cold-starts).
+        let tasks = std::sync::Arc::clone(tasks);
         let realm = Arc::downgrade(realm);
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let mut tick = interval(Duration::from_secs(5));
             loop {
                 tick.tick().await;

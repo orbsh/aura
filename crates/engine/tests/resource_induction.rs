@@ -120,3 +120,67 @@ async fn an_induction_child_asks_the_venue_and_gets_a_path() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The same seam for the kind that moves nothing: a child asks `query`, the host fn parses the
+/// instruction, the venue runs it, and the ROWS come back as the answer string. Nothing in the child
+/// knows what a `sql` grant is — the typed frame carries the instruction and the answer, which is the
+/// whole point of the schema-blind rule.
+#[tokio::test]
+async fn an_induction_child_queries_a_database_and_gets_rows() {
+    let Some(dsn) = std::env::var("PG_TEST_DSN").ok().filter(|s| !s.is_empty()) else {
+        eprintln!("PG_TEST_DSN is not set — the live half of the sql seam did not run");
+        return;
+    };
+    let engine = Engine::start(&EngineConfig::default())
+        .await
+        .expect("engine boot");
+    engine
+        .declare_grant(
+            "sql",
+            aura_realm::resources::Grant {
+                desc: "the test's database".into(),
+                base: "127.0.0.1:5432".into(),
+                mode: aura_realm::resources::Mode::ReadOnly,
+                secret_name: "pg".into(),
+            },
+            Some(&dsn),
+        )
+        .await
+        .expect("the grant is declared");
+    engine
+        .register(BoothType::script(
+            "bin-sql",
+            "induction",
+            bin("induction_loop"),
+        ))
+        .await
+        .expect("the booth registers");
+
+    let out = engine
+        .invoke(
+            InstanceId {
+                booth_type: "bin-sql".into(),
+                key: InstanceKey::Named("k1".into()),
+            },
+            "resource_round_trip",
+            serde_json::json!({
+                "sender": { "user": "alice" },
+                "op": {
+                    "op": "query",
+                    "kind": "sql",
+                    "sql": "select $1::int as n, 'x'::text as word",
+                    "params": [41],
+                },
+            }),
+        )
+        .await
+        .expect("the venue answers a child's query too");
+
+    // The handle's return type is ONE string, so the document arrives as text and the child parses
+    // nothing — it forwards the answer.
+    let answer: serde_json::Value =
+        serde_json::from_str(out.as_str().expect("the answer is a string")).expect("json");
+    assert_eq!(answer["rows"][0]["n"], serde_json::json!(41));
+    assert_eq!(answer["rows"][0]["word"], serde_json::json!("x"));
+    assert_eq!(answer["columns"], serde_json::json!(["n", "word"]));
+}

@@ -126,4 +126,19 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 
 ## Ideas — undecided
 
-- [ ] A database as a resource: `ctx.resource({op: "sql", kind: "pg", …})` with SQL text in and JSON out, so a booth names what it wants instead of holding a client. The unanswered question is ordering — row-level security says who may touch a row, not who goes first when two booths write through SQL
+- [ ] A database as a resource — the shape is settled (2026-12-09), the mechanism is not built. It is an
+  **external resource, not the venue's store**: `ctx.resource({op, kind, remote})` hands the booth a SQL
+  surface, the node holds the connection and the credential, and the script installs no driver. That is
+  the whole point — a cloud database the user already pays for, an analytical store, or a language whose
+  SQL story is awkward (steel, score) reaches SQL through the same grant the file kinds use, so the script
+  names what it wants instead of carrying a client. **What the booth does with the rows is its own business
+  logic; the venue does not arbitrate it.** Ordering is therefore not a venue question: two booths writing
+  one row is rare, and when it happens the answer belongs to the upstream database — its isolation level
+  and its constraints — exactly as it would for a client the booth had opened itself. RLS says who may
+  touch a row; who goes first is the database's, and the venue promises nothing it does not implement.
+  Still to build: `sql` joins the kind list (`crates/realm/src/resources.rs:43`, today `git | object |
+  archive`), the grant carries what the node needs to open the connection (base, mode, credential — the
+  same `(kind) → {base, mode, credential}` row), and the op surface gains `query` answering rows as JSON.
+  The file kinds transfer a path and the store remembers; this one transfers a connection and the database
+  remembers — the second half of that sentence is why it is a distinct kind rather than a fourth file
+  flavour

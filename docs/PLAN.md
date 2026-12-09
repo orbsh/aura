@@ -139,4 +139,5 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
   the third verb with `sql`/`params`, `ro` enforced by a READ ONLY transaction (the server refuses the
   write), and `crates/runtime/src/sql.rs` speaking the protocol over rustls. Verified against a real
   PostgreSQL 18.7 through both faces. Not built: the WIRE face (a booth asking the node directly) —
-  the file kinds do not have one either — and a `numeric` column mapping (refused with a cast hint)
+  the file kinds do not have one either. `numeric` stays refused: `postgres-types` ships no NUMERIC
+  codec, so the sentence names `::text` and a live test checks that cast works

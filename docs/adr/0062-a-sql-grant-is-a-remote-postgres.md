@@ -57,8 +57,10 @@ prefix this code composes.
   (`…::text`) rather than answered as a silent null.
 - Parameters follow the column: a JSON number against `int4` is sent as an `int4`. Sending an `i64`
   is a binary-format error at the server, not a coercion — the first bug the live test found.
-- `numeric` has no mapping yet (its decimal is not an `f64` that would be true); the cast hint covers
-  it until a decimal type is worth the dependency.
+- `numeric` is the one that will come up first (a money column), and it is refused rather than read:
+  `postgres-types` ships no NUMERIC codec at all, so no feature flag reaches it, and the alternatives
+  were a rounded `f64` (a lie the script cannot see) or a dependency the driver cannot use. The
+  refusal names `::text`, and the live test runs that cast to prove the way out works.
 - The node face for WIRE booths (a booth asking the plane for a material and then the node for a
   query) is not built — it is not built for the file kinds either, so `sql` is what the in-process
   venue class has today, verified end to end against a real PostgreSQL.

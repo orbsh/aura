@@ -300,7 +300,7 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
 | 30 | **BoothName**（原 TypeName；改名 dbc5d60、改号 Phase 4.18） | `id u32` | 摊位类型唯一字典：`by_name` 索引 + `HighWater(id)` preset + 数据 ns 分配（`100+id`）；双向解析（名→id `resolve_booth_id`、id→名 `booth_name_of`） | meta.rs |
 | 31 | BoothDef | `booth_id u32` | 摊位定义行：name/language/encoding/idle_ttl + `code_sha256` 指针；introspected schema 走动态段 nTLV | meta.rs |
 | 32 | CodeBlob | `sha256 [u8;32]` | 代码字节内容寻址（ADR-0027）：纯内容行，构造性不可变 | meta.rs |
-| 36 | **Grant**（ADR-0049 起；ADR-0048 的 Resource 已改） | `[disc u64][id u64]` | 每 kind 一条授权：`id` = kind 在 `KINDS = [git, object, archive]` 里的序号；`base`/`mode`/`desc`/`secret_name` 是声明字段——没有 `owner`，也没有 `by_owner` 索引（租户是 venue 组合的路径前缀，不是一行） | realm/resources.rs |
+| 36 | **Grant**（ADR-0049 起；ADR-0048 的 Resource 已改） | `[disc u64][id u64]` | 每 kind 一条授权：`id` = kind 在 `KINDS = [git, object, archive, sql]` 里的序号；`base`/`mode`/`desc`/`secret_name` 是声明字段——没有 `owner`，也没有 `by_owner` 索引（文件类的租户是 venue 组合的路径前缀，不是一行；`sql` 则根本没有前缀——它的 base 是服务器、凭据是 DSN，见 ADR-0062） | realm/resources.rs |
 | 37 | —（退役，ADR-0049） | | 版本表撤销：store 自己就是历史（git ref / 对象版本 / rustic 快照），再存一份指针只会与真相彼此矛盾。号位不复用 | |
 | 38 | ResourceSecret | `[disc u64][id u64]` | 授权行**指名**的钥匙，值在此。独立 ns 是结构性的：booth 的 store plan 只有自己的 ns（100+），这张表它们寻址不到 | realm/resources.rs |
 

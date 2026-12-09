@@ -132,7 +132,7 @@ following — each takes one JSON argument and returns a JSON value:
   boot — for windows longer than the booth's own residency)
 - `ctx.self` → this activation's identity, as `{"booth_type": ..., "key": ...}` — the singleton renders as an EMPTY key (ADR-0043 §2, ADR-0042: a struct, never an aliasable string)
 - `ctx.origin` → who spoke, for a delivery off a queue (the emitter the row recorded). A caller-addressed job has no such function — absent means "nobody", not an empty name
-- `ctx.resource({"op": ..., "kind": ..., "remote": ...})` → the durable data plane this type may reach (ADR-0048/0049): `kind ∈ git | object | archive`, the tenant comes from `Instance.owner` and is never named by the script; it answers a path or the store's reference, never a credential
+- `ctx.resource({"op": ..., "kind": ..., "remote": ...})` → the durable data plane this type may reach (ADR-0048/0049): `kind ∈ git | object | archive` (the file kinds — a database is asked with `query`, below), the tenant comes from `Instance.owner` and is never named by the script; it answers a path or the store's reference, never a credential
 - `ctx.resource({"op": "query", "kind": "sql", "sql": ..., "params": [...]})` → one statement on the granted remote database (ADR-0062, PostgreSQL only), answered as `{columns, rows, rows_affected}` with rows keyed by column name. `ro` runs it in a READ ONLY transaction, so the server refuses a write; nothing is transferred and no path comes back — a database is asked, not moved
 - `ctx.timer.cancel({"timer_id": n})` → cancels a pending timer; an
   unknown id (already fired / already cancelled) is an idempotent

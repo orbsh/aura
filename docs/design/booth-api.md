@@ -61,7 +61,7 @@ def draw(args): ...
 - `ctx.schema(arg)` → 本类型持久化的 interface_schema 副本（handler 对自身声明形状的反射）
 - `ctx.self` → 本次激活的身份，`{"booth_type": ..., "key": ...}`；单例的 key 渲染为空串（ADR-0043 §2、ADR-0042——是结构，不是可被 payload 别名的字符串）
 - `ctx.origin` → 这条投递的说话人（队列行里记录的 emitter）；调用方直接寻址的作业**没有**这个名字——缺失表示「没有人」，不是空串
-- `ctx.resource({"op": ..., "kind": ..., "remote": ...})` → 本类型可用的耐久数据面（ADR-0048/0049）：`kind ∈ git | object | archive`，租户来自 `Instance.owner`、脚本不能命名；返回路径或 store 的引用，凭据永不下发
+- `ctx.resource({"op": ..., "kind": ..., "remote": ...})` → 本类型可用的耐久数据面（ADR-0048/0049）：`kind ∈ git | object | archive`（这三个是文件类——数据库用下面的 `query` 问），租户来自 `Instance.owner`、脚本不能命名；返回路径或 store 的引用，凭据永不下发
 - `ctx.resource({"op": "query", "kind": "sql", "sql": ..., "params": [...]})` → 在已声明的远程数据库上跑一条语句（ADR-0062，只支持 PostgreSQL），答 `{columns, rows, rows_affected}`，行按列名键；`ro` 让它跑在 READ ONLY 事务里，写由服务器拒绝。不搬任何东西、也不回路径——数据库是被问的，不是被搬的
 - `ctx.invoke({"type": ..., "key": ..., "handler": ..., "args": ...})` → 目标摊位的返回值（阻塞等待，走统一调用模型，超时=失败值）
 - `ctx.queue.depth(event)` → 本实例在该事件队列上的积压深度（mq-data 上实时 Count 计数的点读，不扫描——水位线 compaction 的 unfold 同步维护）；队列经持久路由注册表解析（与消费循环同源），本类型无路由的事件=错误值

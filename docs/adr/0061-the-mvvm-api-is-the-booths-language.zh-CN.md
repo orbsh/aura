@@ -62,5 +62,5 @@ effector 承载这个库，并把它注入会话（先做 Python 模块；steel 
 - **重排就是 `move`（effector）。** 行的增量先排出「wire 自己的操作跑完之后」的顺序，再对每个位置不对的行发一条 `move`——按表头计位、计数在「把该行抬出去之后」的列表上。其余什么也不发，所以渲染端复用那个节点。测试：aura `page_door`（`a_reorder_compiles_to_one_move`）。
 - **岛拥有它画出来的东西（effector）。** SDK 自己发明的名字——列表的槽、条件的区域——挂在**实例**前缀下而不是页面下，所以 `dispose()` 能停掉全部四类绑定（普通绑定、字段、列表、区域），翻页时也按名字逐个 `drop`。测试：aura `page_door`（`an_island_owns_the_region_and_the_list_it_draws`）。
 - **条件就是一块区域（effector）。** `when(cond, then, otherwise=…)` 在页面编译时分配一个槽，先把它填成选中的分支，再让读它的树出现；切换就是对这个槽的一条 `set`。两个分支都必填——没有 else 的条件是「有时追加」，是另一种编译——而没被选中的分支在线上不花任何字节。测试：aura `page_door`（`a_conditional_swaps_one_slot`）。
-- **local 域的名字跟着它所属的那张画走（effector）。** `scope: local` 的 source 或 sink 是唯一会摸到渲染器 `vals` 表的请求，而这份请求住在树里、不在任何 op 里——所以绘制那一遍记下它见到的名字，下一次翻页把它们一并 `drop`（`kind: "value"`），与列表、data 的退休排在同一个批次。新的一次画要用某个名字，读第一下就重新建出它。测试：aura `page_door`（`a_turn_drops_the_local_names_the_drawing_asked_for`）。
+- **`vals` 表的名字跟着它所属的那张画走（effector）。** `scope: local` 的 source 或 sink 是唯一会摸到渲染器 `vals` 表的请求，而这份请求住在树里、不在任何 op 里——所以绘制那一遍记下它见到的名字，下一次翻页把它们一并 `drop`（`kind: "value"`），与列表、data 的退休排在同一个批次。新的一次画要用某个名字，读第一下就重新建出它。测试：aura `page_door`（`a_turn_drops_the_local_names_the_drawing_asked_for`）。
 - **未落地：** claim 索引的 not-found 视图。

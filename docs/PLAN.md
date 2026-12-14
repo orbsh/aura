@@ -4,7 +4,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
 
 ## How to gate this repo
 
-`nu scripts/gate.nu` runs two gates: the workspace with default features, then `aura-engine --features python`. The second is not redundant — every test that touches the okm-python face sits behind `#![cfg(feature = "python")]`, so a plain `cargo test` skips those files instead of failing them, and a rename inside that face stays invisible until someone runs the feature.
+`nu scripts/gate.nu` runs three gates: the workspace with default features, then `aura-engine --features fjall`, then `--features python`. Neither feature leg is redundant — every test that touches the okm-python or the fjall face sits behind `#![cfg(feature = "...")]`, so a plain `cargo test` skips those files instead of failing them, and a rename inside that face stays invisible until someone runs the feature. The fjall face had the worse failure: its file was cfg'd per test while its helpers were not, so gate 1 could not even compile the target and died before running anything else (fixed 2026-12-14 — the file is cfg'd whole and the feature leg runs it).
 
 ## Milestone A — the single binary engine
 

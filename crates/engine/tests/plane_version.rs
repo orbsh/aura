@@ -5,6 +5,7 @@
 //! discipline exists to prevent). Locks: fresh store seeds the marker; a
 //! matching marker boots; a stale marker is a boot error naming the version
 //! and the wipe.
+#![cfg(feature = "fjall")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

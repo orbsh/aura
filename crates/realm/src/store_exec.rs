@@ -190,9 +190,9 @@ fn json_to_value(v: &serde_json::Value) -> Result<Value, String> {
         serde_json::Value::Bool(b) => Value::Bool(*b),
         serde_json::Value::Number(n) => {
             if let Some(u) = n.as_u64() {
-                Value::U64(u)
+                Value::Uint(u)
             } else if let Some(i) = n.as_i64() {
-                Value::I64(i)
+                Value::Int(i)
             } else {
                 Value::F64(n.as_f64().ok_or("non-finite number")?)
             }
@@ -246,11 +246,8 @@ fn json_map(v: &serde_json::Value, what: &str) -> Result<Dict, String> {
 
 fn value_to_json(v: &Value) -> serde_json::Value {
     match v {
-        Value::U8(x) => serde_json::json!(x),
-        Value::U16(x) => serde_json::json!(x),
-        Value::U32(x) => serde_json::json!(x),
-        Value::U64(x) => serde_json::json!(x),
-        Value::I64(x) => serde_json::json!(x),
+Value::Uint(x) => serde_json::json!(x),
+        Value::Int(x) => serde_json::json!(x),
         Value::F64(x) => serde_json::json!(x),
         Value::Bool(x) => serde_json::json!(x),
         Value::Null => serde_json::Value::Null,
@@ -335,11 +332,8 @@ pub fn resolve_scan_targets(
 fn value_to_key_string(v: &Value) -> String {
     match v {
         Value::Str(s) => s.clone(),
-        Value::U8(x) => x.to_string(),
-        Value::U16(x) => x.to_string(),
-        Value::U32(x) => x.to_string(),
-        Value::U64(x) => x.to_string(),
-        Value::I64(x) => x.to_string(),
+Value::Uint(x) => x.to_string(),
+        Value::Int(x) => x.to_string(),
         Value::F64(x) => x.to_string(),
         Value::Bool(x) => x.to_string(),
         Value::Bytes(b) => b.iter().map(|x| format!("{x:02x}")).collect(),
@@ -736,7 +730,7 @@ struct PresetLogic {
 impl PresetLogic {
     fn field_u64(doc: &Dict, field: &str) -> Result<u64, String> {
         match doc.get(field) {
-            Some(Value::U64(v)) => Ok(*v),
+            Some(Value::Uint(v)) => Ok(*v),
             Some(other) => Err(format!("reduce field `{field}` is not U64: {other:?}")),
             None => Err(format!("reduce field `{field}` missing from document")),
         }

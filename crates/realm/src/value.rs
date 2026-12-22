@@ -18,7 +18,7 @@ pub fn json_to_dyn(v: &serde_json::Value) -> DynamicValue {
         serde_json::Value::Bool(b) => DynamicValue::Bool(*b),
         serde_json::Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                DynamicValue::I64(i)
+                DynamicValue::Int(i)
             } else {
                 DynamicValue::F64(n.as_f64().unwrap_or(0.0))
             }
@@ -48,9 +48,9 @@ pub fn payload_to_dyn(v: &effector_protocol::Payload) -> anyhow::Result<DynamicV
         Cbor::Integer(whole) => {
             let as_i128 = i128::from(*whole);
             match i64::try_from(as_i128) {
-                Ok(small) => Ok(DynamicValue::I64(small)),
+                Ok(small) => Ok(DynamicValue::Int(small)),
                 Err(_) => match u64::try_from(as_i128) {
-                    Ok(large) => Ok(DynamicValue::U64(large)),
+                    Ok(large) => Ok(DynamicValue::Uint(large)),
                     Err(_) => anyhow::bail!("integer {as_i128} does not fit storage"),
                 },
             }
@@ -87,11 +87,8 @@ pub fn dyn_to_json(v: &DynamicValue) -> serde_json::Value {
         DynamicValue::Bool(b) => serde_json::Value::Bool(*b),
         // The widths are a Rust-side convenience: JSON has one number, so every
         // integer variant lands on it unchanged.
-        DynamicValue::I64(i) => serde_json::Value::Number((*i).into()),
-        DynamicValue::U8(u) => serde_json::Value::Number((*u).into()),
-        DynamicValue::U16(u) => serde_json::Value::Number((*u).into()),
-        DynamicValue::U32(u) => serde_json::Value::Number((*u).into()),
-        DynamicValue::U64(u) => serde_json::Value::Number((*u).into()),
+        DynamicValue::Int(i) => serde_json::Value::Number((*i).into()),
+DynamicValue::Uint(u) => serde_json::Value::Number((*u).into()),
         DynamicValue::F64(f) => serde_json::Number::from_f64(*f)
             .map(serde_json::Value::Number)
             .unwrap_or(serde_json::Value::Null),

@@ -793,7 +793,7 @@ pub fn backlog(
             // Reconstruct from the dynamic segment (name-keyed).
             // The DYNAMIC half is its own door now (`slot1_map`): the row is a
             // typed struct, and a document's name-keyed segment is a `Dict`.
-            let layout = t.slot1_map(&key)?;
+            let layout = t.fetch(&key)?;
             let emitter = layout
                 .as_ref()
                 .and_then(|obj| obj.get(EMITTER_KEY))
@@ -839,7 +839,7 @@ pub fn row_layout(
     let event_id = resolve_event_id(store, event)?;
     let instance_key_id = instance_key_id(store, part)?;
     let t = Collection::<MqStore, MqDataKey, MqData>::open(store.clone())?;
-    Ok(t.slot1_map(&MqDataKey {
+    Ok(t.fetch(&MqDataKey {
         event_id,
         instance_key_id,
         seq,

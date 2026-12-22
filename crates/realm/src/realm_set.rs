@@ -392,12 +392,21 @@ impl RealmSet {
     pub async fn live(&self) -> anyhow::Result<Vec<String>> {
         let mut names: Vec<String> = Vec::new();
         let t = table(&self.root)?;
-        for (_, payload) in t.scan_documents_raw()? {
+        for (suffix, payload) in t.scan_documents_raw()? {
             // A document with only a dynamic segment is not a realm row (the
             // write path above always lands the row); nothing in aura can
             // create one, so skipping it is not a fallback.
-            let Some(payload) = payload else { continue };
-            names.push(RealmRow::decode_payload(&payload).name);
+            if payload.is_none() || suffix.len() < 4 {
+                continue;
+            }
+            let mut b = [0u8; 4];
+            b.copy_from_slice(&suffix[suffix.len() - 4..]);
+            let key = RealmRowKey {
+                id: u32::from_be_bytes(b),
+            };
+            if let Some(row) = t.get_row(&key)? {
+                names.push(row.name);
+            }
         }
         for entry in self.live.lock().await.values() {
             names.push(entry.name.clone());

@@ -398,7 +398,7 @@ pub fn ns_and_schema_of(
     // The schema lives in the document's DYNAMIC half (`slot1_map`), not in a
     // typed field: the row's declared set is fixed and the segment is name-keyed.
     let schema = t
-        .slot1_map(&BoothDefKey { booth_id })?
+        .fetch(&BoothDefKey { booth_id })?
         .and_then(|f| f.get(SCHEMA_FIELD).cloned())
         .map(|v| crate::value::dyn_to_json(&v));
     Ok((ns, schema))
@@ -419,15 +419,17 @@ pub fn load_all(meta: &MqStore) -> anyhow::Result<Vec<PersistedBooth>> {
         // `None` = a document that has only a dynamic segment. A booth DEFINITION
         // is its payload, so such a document is not one — nothing in aura can
         // create it (the write path always lands the row).
-        let Some(payload) = payload else {
+        let Some(_payload) = payload else {
             continue;
         };
         let mut b = [0u8; 4];
         b.copy_from_slice(&suffix[suffix.len() - 4..]);
         let booth_id = u32::from_be_bytes(b);
         let key = BoothDefKey { booth_id };
-        let schema = t.slot1_map(&key)?.and_then(|f| f.get(SCHEMA_FIELD).cloned());
-        let row = BoothDef::decode_payload(&payload);
+        let schema = t.fetch(&key)?.and_then(|f| f.get(SCHEMA_FIELD).cloned());
+        let row = t
+            .get_row(&key)?
+            .ok_or_else(|| anyhow::anyhow!("booth {booth_id}: definition row is missing"))?;
         let (mut def, sha) = row.into_persisted(schema);
         // Hydrate the source through the row's own content address —
         // definitions outlive the process, and so does their blob (same
@@ -611,3 +613,4 @@ mod tests {
         assert!(ns_of(&meta, "ghost").is_err());
     }
 }
+

@@ -17,6 +17,7 @@ use okm_core::model::access_method::{AccessMethod, AccessMethodKind, scan_access
 use okm_core::model::byte_reduce::{ByteReduce, ReduceSpec, reduce_get};
 use okm_core::model::dynamic_collection::DynamicCollection;
 use okm_core::model::encode::{encode_fields, encode_key};
+use okm_core::acc::Value as AccValue;
 use okm_value::{Dict, Variant as Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -245,18 +246,26 @@ fn json_map(v: &serde_json::Value, what: &str) -> Result<Dict, String> {
 }
 
 fn value_to_json(v: &Value) -> serde_json::Value {
-    match v {
-Value::Uint(x) => serde_json::json!(x),
-        Value::Int(x) => serde_json::json!(x),
-        Value::F64(x) => serde_json::json!(x),
-        Value::Bool(x) => serde_json::json!(x),
-        Value::Null => serde_json::Value::Null,
-        Value::Bytes(b) => {
+    match v.as_acc() {
+        AccValue::Uint(x) => serde_json::json!(x),
+        AccValue::Int(x) => serde_json::json!(x),
+        AccValue::Float(x) => serde_json::json!(x),
+        AccValue::Bool(x) => serde_json::json!(x),
+        AccValue::Null => serde_json::Value::Null,
+        AccValue::Bytes(b) => {
             serde_json::Value::Array(b.iter().map(|&x| serde_json::json!(x)).collect())
         }
-        Value::Str(s) => serde_json::json!(s),
-        Value::Map(m) => map_to_json(m),
-        Value::Array(items) => serde_json::Value::Array(items.iter().map(value_to_json).collect()),
+        AccValue::Str(s) => serde_json::json!(s),
+        AccValue::Map(_) => match v.as_map() {
+            Some(m) => map_to_json(m),
+            None => serde_json::Value::Null,
+        },
+        AccValue::List(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| value_to_json(Value::from_ref(item)))
+                .collect(),
+        ),
     }
 }
 
@@ -330,13 +339,13 @@ pub fn resolve_scan_targets(
 /// itself, bytes → hex). Scan routes need the row key as the instance-key
 /// String; this is the single rendering rule (single-key collections only).
 fn value_to_key_string(v: &Value) -> String {
-    match v {
-        Value::Str(s) => s.clone(),
-Value::Uint(x) => x.to_string(),
-        Value::Int(x) => x.to_string(),
-        Value::F64(x) => x.to_string(),
-        Value::Bool(x) => x.to_string(),
-        Value::Bytes(b) => b.iter().map(|x| format!("{x:02x}")).collect(),
+    match v.as_acc() {
+        AccValue::Str(s) => s.clone(),
+        AccValue::Uint(x) => x.to_string(),
+        AccValue::Int(x) => x.to_string(),
+        AccValue::Float(x) => x.to_string(),
+        AccValue::Bool(x) => x.to_string(),
+        AccValue::Bytes(b) => b.iter().map(|x| format!("{x:02x}")).collect(),
         // Non-scalar key fields are rejected by the schema's fixed-width
         // key encoding long before this point; Null cannot be a key.
         _ => String::new(),
@@ -729,8 +738,8 @@ struct PresetLogic {
 
 impl PresetLogic {
     fn field_u64(doc: &Dict, field: &str) -> Result<u64, String> {
-        match doc.get(field) {
-            Some(Value::Uint(v)) => Ok(*v),
+        match doc.get(field).map(|v| v.as_acc()) {
+            Some(AccValue::Uint(v)) => Ok(*v),
             Some(other) => Err(format!("reduce field `{field}` is not U64: {other:?}")),
             None => Err(format!("reduce field `{field}` missing from document")),
         }

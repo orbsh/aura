@@ -37,48 +37,25 @@ pub fn json_to_dyn(v: &serde_json::Value) -> DynamicValue {
 
 /// A payload (effector ADR-0011) → the storage currency.
 ///
-/// The one thing JSON cannot say and acc's variant can: a byte string. It lands as `DynamicValue::Bytes`
-/// rather than as base64 text, because the store holds bytes natively and a display decision
-/// belongs at the edge that displays — not at the seam that stores.
+/// Both sides are acc's value tree since okm-value wraps it directly, so this is a move/clone of the
+/// same shape — no arm-by-arm rebuild.
 pub fn payload_to_dyn(v: &effector_protocol::PayloadValue) -> anyhow::Result<DynamicValue> {
-    use effector_protocol::PayloadValue as Acc;
-    Ok(match v {
-        Acc::Null => DynamicValue::Null,
-        Acc::Bool(flag) => DynamicValue::Bool(*flag),
-        Acc::Int(whole) => DynamicValue::Int(*whole),
-        Acc::Uint(whole) => DynamicValue::Uint(*whole),
-        Acc::Float(number) => DynamicValue::F64(*number),
-        Acc::Str(text) => DynamicValue::Str(text.clone()),
-        Acc::Bytes(bytes) => DynamicValue::Bytes(bytes.clone()),
-        Acc::List(items) => DynamicValue::Array(
-            items
-                .iter()
-                .map(payload_to_dyn)
-                .collect::<anyhow::Result<Vec<_>>>()?,
-        ),
-        Acc::Map(entries) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (name, item) in entries {
-                out.push((name.clone(), payload_to_dyn(item)?));
-            }
-            DynamicValue::Map(out.into_iter().collect())
-        }
-    })
+    Ok(DynamicValue::from_acc(v.clone()))
 }
 
 pub fn dyn_to_json(v: &DynamicValue) -> serde_json::Value {
-    match v {
-        DynamicValue::Null => serde_json::Value::Null,
-        DynamicValue::Bool(b) => serde_json::Value::Bool(*b),
+    match v.as_acc() {
+        effector_protocol::PayloadValue::Null => serde_json::Value::Null,
+        effector_protocol::PayloadValue::Bool(b) => serde_json::Value::Bool(*b),
         // The widths are a Rust-side convenience: JSON has one number, so every
         // integer variant lands on it unchanged.
-        DynamicValue::Int(i) => serde_json::Value::Number((*i).into()),
-DynamicValue::Uint(u) => serde_json::Value::Number((*u).into()),
-        DynamicValue::F64(f) => serde_json::Number::from_f64(*f)
+        effector_protocol::PayloadValue::Int(i) => serde_json::Value::Number((*i).into()),
+        effector_protocol::PayloadValue::Uint(u) => serde_json::Value::Number((*u).into()),
+        effector_protocol::PayloadValue::Float(f) => serde_json::Number::from_f64(*f)
             .map(serde_json::Value::Number)
             .unwrap_or(serde_json::Value::Null),
-        DynamicValue::Str(s) => serde_json::Value::String(s.clone()),
-        DynamicValue::Bytes(b) => {
+        effector_protocol::PayloadValue::Str(s) => serde_json::Value::String(s.clone()),
+        effector_protocol::PayloadValue::Bytes(b) => {
             // Opaque bytes: try UTF-8 text, else base64 (JSON has no binary).
             std::str::from_utf8(b)
                 .map(|s| serde_json::Value::String(s.to_string()))
@@ -88,13 +65,19 @@ DynamicValue::Uint(u) => serde_json::Value::Number((*u).into()),
                     serde_json::Value::String(BASE64.encode(b))
                 })
         }
-        DynamicValue::Array(items) => {
-            serde_json::Value::Array(items.iter().map(dyn_to_json).collect())
-        }
-        DynamicValue::Map(map) => serde_json::Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), dyn_to_json(v)))
+        effector_protocol::PayloadValue::List(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| dyn_to_json(DynamicValue::from_ref(item)))
                 .collect(),
         ),
+        effector_protocol::PayloadValue::Map(_) => {
+            let map = v.as_map().expect("a map value has a map view");
+            serde_json::Value::Object(
+                map.iter()
+                    .map(|(k, value)| (k.clone(), dyn_to_json(value)))
+                    .collect(),
+            )
+        }
     }
 }

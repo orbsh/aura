@@ -216,7 +216,11 @@ async fn handle_connection(
             }
             Frame::Result(result) => {
                 if let Some(pending) = pool.taken(&node_alias, &result.call_id) {
-                    let _ = pending.reply.send(result.outcome);
+                    let outcome = match result.outcome {
+                        Ok(payload) => payload.to_json().map_err(|e| e.to_string()),
+                        Err(e) => Err(e),
+                    };
+                    let _ = pending.reply.send(outcome);
                 }
                 // Unknown call_id: the caller timed out and was removed —
                 // drop the late result (the pending_calls scan owns
@@ -254,7 +258,10 @@ async fn handle_connection(
                     let instance = pool.pending_instance(&alias, &call_id);
                     let outcome = match instance {
                         Some(inst) => {
-                            crate::host_wire::resolve_host_call(&realm, &inst, &call.op).await
+                            match crate::host_wire::resolve_host_call(&realm, &inst, &call.op).await {
+                                Ok(value) => Ok(effector_protocol::Payload::from_json(&value)),
+                                Err(e) => Err(e),
+                            }
                         }
                         None => Err(
                             "unknown call_id: the enclosing remote call is not in flight".into(),

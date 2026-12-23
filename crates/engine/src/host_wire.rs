@@ -28,12 +28,15 @@ pub async fn resolve_host_call(
             };
             // Unified call model: wait hot (script ctx.invoke semantics —
             // the effector blocks until the reply, same as in-process).
+            let args = args
+                .to_json()
+                .map_err(|e| format!("ctx.invoke: {e}"))?;
             let slot = aura_realm::Realm::call(
                 realm,
                 Some(&format!("effector/{}", instance.booth_type)),
                 target,
                 handler,
-                args.clone(),
+                args,
             )
             .await
             .map_err(|e| e.to_string())?;
@@ -65,7 +68,7 @@ pub async fn resolve_host_call(
                     key: aura_booth::InstanceKey::parse(target_key),
                 },
                 handler: handler.clone(),
-                args: args.clone(),
+                args: args.to_json().map_err(|e| format!("ctx.iterate: {e}"))?,
             };
             wait_iterate(realm, instance, iterate_op).await
         }
@@ -99,7 +102,10 @@ pub async fn resolve_host_call(
         // ctx.store requires a resolved plan — the 4.5b upload
         // lifecycle's, not this frame path's).
         HostOp::StoreEmit { instruction } => {
-            let store_op: aura_booth::StoreOp = serde_json::from_value(instruction.clone())
+            let instruction = instruction
+                .to_json()
+                .map_err(|e| format!("ctx.store: malformed instruction: {e}"))?;
+            let store_op: aura_booth::StoreOp = serde_json::from_value(instruction)
                 .map_err(|e| format!("ctx.store: malformed op: {e}"))?;
             let (plan, store) = {
                 let r = realm.lock().await;
@@ -144,6 +150,8 @@ pub async fn resolve_host_call(
                 "this realm was minted for a job and cannot dispatch".to_string()
             })?;
             let mut obj = job
+                .to_json()
+                .map_err(|e| format!("ctx.dispatch: {e}"))?
                 .as_object()
                 .cloned()
                 .ok_or_else(|| "ctx.dispatch expects a job object".to_string())?;

@@ -7,6 +7,36 @@ use effector_protocol::{Frame, HostFrame};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
+/// Wire codec of one node connection (effector ADR-0010): settled at the handshake. Both readers
+/// decode text as JSON and binary as acc unconditionally; the writer follows the settled codec.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameCodec {
+    Json,
+    Acc,
+}
+
+fn decode_frame_message(msg: &Message) -> anyhow::Result<Option<Frame>> {
+    match msg {
+        Message::Text(text) => Ok(Some(serde_json::from_str::<Frame>(text)?)),
+        Message::Binary(bytes) => Ok(Some(
+            effector_protocol::decode_frame_acc(bytes)
+                .map_err(|err| anyhow::anyhow!("acc frame: {err}"))?,
+        )),
+        _ => Ok(None),
+    }
+}
+
+fn encode_frame_message(codec: FrameCodec, frame: &Frame) -> anyhow::Result<Message> {
+    match codec {
+        FrameCodec::Json => Ok(Message::Text(serde_json::to_string(frame)?)),
+        FrameCodec::Acc => Ok(Message::Binary(
+            effector_protocol::encode_frame_acc(frame)
+                .map_err(|err| anyhow::anyhow!("acc frame: {err}"))?
+                .into(),
+        )),
+    }
+}
+
 /// Accept loop: one task per engine; each connection gets a writer task
 /// (realm.effectors holds the sender) and a reader task (correlates results).
 pub async fn serve_effectors(realm: SharedRealm, addr: &str) -> anyhow::Result<()> {
@@ -53,9 +83,9 @@ async fn handle_connection(
     // token against (the registry is prism's, ADR-0015 §3), which is why the disclosure above
     // says the network is the boundary here. No challenge, no signature: a proof carried inside
     // a frame is a credential inside every log that carries frames (effector ADR-0003).
-    let (node_alias, carriers, class, machine) = match stream.next().await {
-        Some(Ok(Message::Text(text))) => match serde_json::from_str::<Frame>(&text)? {
-            Frame::Register {
+    let (node_alias, carriers, class, machine, acc_frames) = match stream.next().await {
+        Some(Ok(msg)) => match decode_frame_message(&msg)? {
+            Some(Frame::Register {
                 node_alias,
                 carriers,
                 // The class is a deployment fact this unplanned gateway does not act on: it has no
@@ -65,12 +95,22 @@ async fn handle_connection(
                 // Which box this is (effector ADR-0006): self-reported, and it authorizes
                 // nothing — the alias names the connection, the machine names the hardware.
                 machine,
-            } => (node_alias, carriers, class, machine),
-            other => anyhow::bail!("expected Register, got {other:?}"),
+                // ADR-0010: the acc frame schema version the node offers (0 = JSON only).
+                acc_frames,
+            }) => (node_alias, carriers, class, machine, acc_frames),
+            Some(other) => anyhow::bail!("expected Register, got {other:?}"),
+            None => anyhow::bail!("expected Register, got a non-frame message"),
         },
         other => anyhow::bail!("bad register frame: {other:?}"),
     };
-    sink.send(Message::Text(serde_json::to_string(&Frame::Registered)?))
+    // ADR-0010: settle the frame codec by the offered acc schema version; a mismatch (or an old
+    // node that never offered it) stays on JSON text.
+    let codec = if acc_frames == effector_protocol::FRAME_ACC_VERSION {
+        FrameCodec::Acc
+    } else {
+        FrameCodec::Json
+    };
+    sink.send(encode_frame_message(codec, &Frame::Registered)?)
         .await?;
 
     // Writer channel: realm calls push frames; this task owns the sink.
@@ -149,7 +189,7 @@ async fn handle_connection(
     tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
             if sink
-                .send(Message::Text(serde_json::to_string(&frame)?))
+                .send(encode_frame_message(codec, &frame)?)
                 .await
                 .is_err()
             {
@@ -161,8 +201,11 @@ async fn handle_connection(
 
     // Reader loop: correlate Result frames to pending remote calls.
     while let Some(msg) = stream.next().await {
-        let Message::Text(text) = msg? else { continue };
-        match serde_json::from_str::<Frame>(&text)? {
+        let msg = msg?;
+        let Some(frame) = decode_frame_message(&msg)? else {
+            continue;
+        };
+        match frame {
             // THE NODE IS STILL MOVING (effector `Frame::Progress`). Nothing is answered and
             // nothing is resolved: the only consumer is the deadline, which reads silence, and this
             // frame is the one thing that turns silence into evidence. An unknown `call_id` is a

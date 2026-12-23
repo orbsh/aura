@@ -32,6 +32,7 @@ fn dial(port: u16, _tag: &str) -> tokio::task::JoinHandle<()> {
                 carriers: vec!["steel".into()],
                 class: effector_protocol::NodeClass::Host,
                 machine: "box-takeover".into(),
+                acc_frames: 0,
             })
             .unwrap(),
         ))

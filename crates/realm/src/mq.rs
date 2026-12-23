@@ -662,7 +662,7 @@ pub fn append(
         },
         &MqData {},
     )?;
-    // Payload → dynamic segment, fully native (effector ADR-0009: the payload is a CBOR value, so a
+    // Payload → dynamic half, fully native (effector ADR-0011: the payload is an acc value, so a
     // byte string lands as bytes). The emit chain guarantees an object top (routing reads the
     // instance key from data fields; handlers receive objects) — no wrapping convention exists here
     // or in okm's set_object (its input type IS a map).
@@ -670,19 +670,15 @@ pub fn append(
     // failing the write — the emit chain guarantees the map (routing reads fields, handlers receive
     // objects), so a non-map here is a caller that skipped the chain, and an empty row keeps that
     // conversion total without inventing a synthetic field.
-    let entries: &Vec<(effector_protocol::PayloadValue, effector_protocol::PayloadValue)> =
-        match &payload.0 {
-            effector_protocol::PayloadValue::Map(entries) => entries,
-            _ => &Vec::new(),
-        };
+    let entries: &Vec<(String, effector_protocol::PayloadValue)> = match &payload.0 {
+        effector_protocol::PayloadValue::Map(entries) => entries,
+        _ => &Vec::new(),
+    };
     let mut obj = std::collections::BTreeMap::new();
-    for (k, v) in entries {
-        let effector_protocol::PayloadValue::Text(name) = k else {
-            anyhow::bail!("a payload key that is not text has no row");
-        };
+    for (name, v) in entries {
         obj.insert(
             name.clone(),
-            crate::value::payload_to_dyn(&effector_protocol::Payload(v.clone()))?,
+            crate::value::payload_to_dyn(v)?,
         );
     }
     // WHO SPOKE, beside WHAT was said: the emitter is a property of the message, so it rides the

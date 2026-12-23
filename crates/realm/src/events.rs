@@ -92,16 +92,16 @@ impl Realm {
             Some(out) => {
                 let frame = effector_protocol::Payload(effector_protocol::PayloadValue::Map(vec![
                     (
-                        effector_protocol::PayloadValue::Text("kind".to_string()),
-                        effector_protocol::PayloadValue::Text(
+                        "kind".to_string(),
+                        effector_protocol::PayloadValue::Str(
                             crate::frame_path::kind::EMIT.to_string(),
                         ),
                     ),
                     (
-                        effector_protocol::PayloadValue::Text("event".to_string()),
-                        effector_protocol::PayloadValue::Text(event.to_string()),
+                        "event".to_string(),
+                        effector_protocol::PayloadValue::Str(event.to_string()),
                     ),
-                    (effector_protocol::PayloadValue::Text("data".to_string()), data.0),
+                    ("data".to_string(), data.0),
                 ]));
                 Self::deliver_frame(&out.parent, &out.dispatcher, &out.path, frame).await?;
             }
@@ -160,7 +160,7 @@ impl Realm {
             anyhow::bail!("a job frame is a map carrying `kind` (ADR-0052)");
         };
         fields.push((
-            effector_protocol::PayloadValue::Text("path".to_string()),
+            "path".to_string(),
             effector_protocol::Payload::from_json(&path.to_value()).0,
         ));
         let frame = payload;

@@ -74,13 +74,10 @@ fn a_byte_payload_is_stored_as_bytes() {
     // be binary", and it is the case a display spelling would silently mangle.
     let bytes = vec![0x00, 0x9f, 0x92, 0x96, 0xff];
     let payload = Payload(PayloadValue::Map(vec![
+        ("blob".to_string(), PayloadValue::Bytes(bytes.clone())),
         (
-            PayloadValue::Text("blob".to_string()),
-            PayloadValue::Bytes(bytes.clone()),
-        ),
-        (
-            PayloadValue::Text("note".to_string()),
-            PayloadValue::Text("bytes ride as bytes".to_string()),
+            "note".to_string(),
+            PayloadValue::Str("bytes ride as bytes".to_string()),
         ),
     ]));
     let seq = mq::append(&vs, "capture", &named("cam"), payload, None).unwrap();

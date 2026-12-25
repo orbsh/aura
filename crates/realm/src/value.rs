@@ -71,13 +71,15 @@ pub fn dyn_to_json(v: &DynamicValue) -> serde_json::Value {
                 .map(|item| dyn_to_json(DynamicValue::from_ref(item)))
                 .collect(),
         ),
-        effector_protocol::PayloadValue::Map(_) => {
-            let map = v.as_map().expect("a map value has a map view");
-            serde_json::Value::Object(
-                map.iter()
-                    .map(|(k, value)| (k.clone(), dyn_to_json(value)))
-                    .collect(),
-            )
-        }
+        effector_protocol::PayloadValue::Map(_) => v
+            .as_map()
+            .map(|map| {
+                serde_json::Value::Object(
+                    map.iter()
+                        .map(|(k, value)| (k.clone(), dyn_to_json(value)))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
     }
 }

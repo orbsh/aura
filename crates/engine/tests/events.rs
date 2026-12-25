@@ -769,8 +769,8 @@ async fn expired_cursor_forfeits_its_backlog() {
         false,
     )
     .unwrap();
-    let s1 = mq::append(&vs, "e", &named("u1"), &serde_json::json!({"n": 1}), None).unwrap();
-    let s2 = mq::append(&vs, "e", &named("u1"), &serde_json::json!({"n": 2}), None).unwrap();
+    let s1 = mq::append(&vs, "e", &named("u1"), serde_json::json!({"n": 1}), None).unwrap();
+    let s2 = mq::append(&vs, "e", &named("u1"), serde_json::json!({"n": 2}), None).unwrap();
     mq::advance(&vs, "e", &named("u1"), "stats", s2).unwrap();
     mq::advance(&vs, "e", &named("u1"), "cart", s1).unwrap();
 

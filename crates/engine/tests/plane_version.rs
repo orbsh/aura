@@ -54,7 +54,7 @@ async fn stale_marker_is_a_boot_error_with_the_wipe_instruction() {
         store
             .put(
                 aura_realm::meta::PLANE_VERSION_KEY.to_vec(),
-                2026_10_02u32.to_be_bytes().to_vec(),
+                20261002u32.to_be_bytes().to_vec(),
             )
             .unwrap();
     }

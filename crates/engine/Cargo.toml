@@ -8,23 +8,21 @@ license.workspace = true
 aura-booth = { path = "../booth" }
 aura-realm = { path = "../realm" }
 aura-config = { path = "../config" }
-serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.30"
 futures-util = "0.3"
 effector-protocol = { git = "https://github.com/orbsh/effector", branch = "main" }
 effector-config = { git = "https://github.com/orbsh/effector", branch = "main" }
 effector-runtime = { git = "https://github.com/orbsh/effector", branch = "main" }
 tempfile = "3"
-base64 = "0.22"
 
 [features]
 default = []
 steel = ["aura-realm/steel"]
 python = ["aura-realm/python"]
-fjall = ["aura-realm/fjall", "dep:okm-core", "dep:fjall"]
+fjall = ["dep:okm-core", "dep:fjall"]
 
 [dependencies.okm-core]
 git = "https://github.com/orbsh/okm"

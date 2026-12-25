@@ -758,7 +758,8 @@ async fn fetch_code(name: &str, code: aura_booth::persist::CodeAddress) -> Resul
             .call()
             .map_err(|e| format!("GET {url} failed: {e}"))?;
         let mut bytes = Vec::new();
-        resp.into_reader()
+        resp.into_body()
+            .into_reader()
             .take(CODE_CAP as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("GET {url} broke off after {} bytes: {e}", bytes.len()))?;

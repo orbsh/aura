@@ -34,7 +34,8 @@ fn dial(port: u16, _tag: &str) -> tokio::task::JoinHandle<()> {
                 machine: "box-takeover".into(),
                 acc_frames: 0,
             })
-            .unwrap(),
+            .unwrap()
+            .into(),
         ))
         .await
         .unwrap();

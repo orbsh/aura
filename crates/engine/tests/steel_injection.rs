@@ -40,7 +40,7 @@ const SCRIPT: &str = r#"
 ;; big-endian (schema key_len = 8) — the same hand-encoding the python
 ;; fixture's `_k` does.
 (define (bind_write_emit_read args)
-  (collection-merge! "notes"
+  (collection-put! "notes"
     (list->vector (list 0 0 0 0 0 0 0 1))
     (hash "id" 1 "count" 41))
   (ctx.store (hash "collection" "notes" "op" "get_document" "key" (hash "id" 1))))

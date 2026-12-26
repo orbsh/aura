@@ -202,7 +202,7 @@ notes — they are how a landing is implemented, never why it is the landing
    BoothDef: key `booth_id u32` (4 B); value = `name String` + `language String` +
    `code_sha256 [u8;32]` (a pointer to the code, no longer the code) + `idle_ttl_secs u64`
    (0 = realm default — a zero TTL is meaningless) + `encoding u64` (v2 hot tail: 0 = json,
-   1 = cbor, ADR-0037 §2) + the `schema` dynamic segment (the introspected schema,
+   1 = acc, ADR-0037 §2 / ADR-0064; `cbor` is the retired input alias) + the `schema` dynamic segment (the introspected schema,
    structured nTLV, never opaque text).
    CodeBlob: key `sha256 [u8;32]` (32 B); value = `sha256 [u8;32]` mirror + `data Bytes`.
    The sha256 IS the version identity, re-registering identical code dedups, immutable by

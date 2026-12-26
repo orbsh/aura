@@ -3,7 +3,7 @@
 > Script contracts and host functions per language. English primary;
 > Chinese counterpart: [booth-api.md](booth-api.md).
 > Execution model and design background: [realm.md](realm.md);
-> introspection mechanism: [§5.4](realm.md#54-interface_schema).
+> introspection mechanism: [interface_schema](realm.md#4-interface_schema统一声明面).
 
 ## Lifecycle (three separate lines)
 

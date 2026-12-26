@@ -1,184 +1,104 @@
 # 存储架构（设计细节）
 
 > 自 `https://github.com/orbsh/wiki/blob/main/aura-architecture.md` §3 迁入的实现细节；wiki 保留综述。
-> 综述：wiki [Aura 架构 §3](https://github.com/orbsh/wiki/blob/main/aura-architecture.md)。
+> 相关：[场域模型](realm.md)、[事件流转 §7 键空间布局](event-flow.md)、[数据分区](partitioning.md)、[摊位 API](booth-api.md)；引擎对比见 wiki [`kv-storage-engine.md`](https://github.com/orbsh/wiki/blob/main/kv-storage-engine.md) 与 [`redis-critique.md`](https://github.com/orbsh/wiki/blob/main/redis-critique.md)。
 
-## 3. 存储架构
+## 1. 一个存储面：一个 okm 引擎，一个目录
 
-### 3.1 存储面：一个 okm 引擎，一个目录
+Aura 不在 okm 之下再造一层存储抽象。`aura-realm` 只绑定 okm 的引擎句柄，往下的一切都走 okm 的 `VirtualStorage` / `Collection` 接口：事件平面、摊位定义与代码 blob、摊位状态、realm 表、持久定时器与资源授权全在这一个实例里（ADR-0025 Plan A、ADR-0037）。值是 okm 原生值（`okm_value::Variant`），不是序列化文本（ADR-0018）。
 
-Aura 不在 okm 之下再造一层存储抽象。`aura-realm` 只绑定 okm 的引擎句柄，往下的一切都走 okm 的 `VirtualStorage` / `Collection` 接口——单实例（ADR-0025 Plan A）、值是原生 `DynamicValue` 而非序列化文本（ADR-0018）。
+**引擎选项**：`memory`（测试与临时 realm）与 `fjall`（纯 Rust LSM，本地单目录）。`slate` 只有配置形状——`aura.kdl` 里 `data { engine "slate"; s3 { … } }` 能被解析，但 `EngineConfig::try_from` 按名拒绝（okm 的 S3 adapter 未落地），没有任何代码路径打开 SlateDB。`fjall` 需编译期 feature，未带 feature 时启动报错，不静默回退。
 
-**引擎选项只有两个**：`memory`（测试与临时 realm）与 `fjall`（本地单目录）。`slate` 只有配置形状：`Engine` 的 `TryFrom` 对它的回答是「随 okm adapter 落地」，PLAN Phase 4 记着这一项，没有任何代码路径打开它。
+**一个 fjall 数据库，一个 keyspace**：所有持久 realm 共用同一个 okm 引擎（fjall 数据库里的 `aura_mq` keyspace），靠 realm id 的 `[u32 BE]` 前缀隔离，不打开第二个数据库——fjall 对同一目录按进程加锁，第二次 `open` 直接 `Locked`（ADR-0050 §2）。`MqStore` 的 realm / 类型句柄只是共享引擎句柄上带前缀的视图；句柄是共享的 cheap-clone，不套外层 `Mutex`（ADR-0030）。
 
-**一个 realm 一个前缀，不是一个实例。** 所有 realm 共享同一个 okm 引擎与同一个 fjall 目录，靠 realm id 的 `[u32 BE]` 前缀隔离（ADR-0050 §2）。`MqStore { prefix, inner }` 的 `for_realm` / `namespaced` 只在 `inner` 上拼前缀，不打开第二个数据库——fjall 对同一目录是按进程加锁的，第二次 `open` 直接 `Locked`（见本页 §3.7 的配置面）。
+**表定义住在代码里**：`#[derive(KeyEncode, DocumentEncode)]` + `#[ok_ns(N)]` + `#[ok_index]` / `#[ok_reduce]` / `#[ok_partition]`，schema 是编译期 DDL；脚本类型声明的 collections 走运行时 `StorePlan`（见 §5），与静态路径写同样的字节（okm ADR-0025 的 byte-equality 契约）。键/值布局的权威表在 [event-flow.md §7](event-flow.md)，权威定义住代码注解。
 
-**表的定义住在代码里**：`#[derive(KeyEncode, DocumentEncode)]` + `#[ok_ns(N)]` + `#[ok_index]` / `#[ok_reduce]`，schema 是编译期 DDL；脚本声明的 collections 走运行时路径（okm-dynamic 的 `DynamicCollection`），与静态路径写同样的字节（okm ADR-0025 的 byte-equality 契约）。键/值布局的权威表在 `event-flow.md` §7。
+## 2. 为什么是嵌入式 KV
 
-**为什么没有并行存储抽象**：okm 本身就是那层封装。再造一个 `ByteStore` 只会把「绑定哪个引擎」变成两处决定，而 ADR-0030 已经把句柄语义（`&self` 写、无外层 Mutex）钉在 okm 上。旧版本节描述的 `AuraStorage` trait、`FjallEngine`/`SlateEngine` 双轨、`AuraCollection` 与 bincode 值编码从未落地，随 ADR-0025 Plan A 一并作废。
+摊位状态是 KV 模式：点查、索引前缀扫描、声明的 reduce（同类型跨实例聚合就是类型 ns 内的普通 scan/reduce）。关系代数和查询优化器不在这条路径上，所以不引入 SQL 服务；把引擎嵌在进程内也免掉了外部进程边界、双重缓存、连接池和多一套运维面。
 
-### 3.2 为什么不用 SQL/Redis
+没有外部缓存/数据库（例如 Redis）的原因有三条，都是结构性的而不是偏好：状态要随计算同生并扛住 scale-to-zero——实例从内存驱逐后状态仍在磁盘（Fjall 的 SSTable），外部内存服务既背着账单又把淘汰权交给别人；外部进程把每次读写变成 RESP 与网络往返，而摊位状态本来在同一个进程里；外部服务多一条发布流水线、连接管理、缓存击穿与单线程事件循环的故障面。
 
-摊位状态是 KV 模式（点查 + 前缀扫描），SQL 的关系代数和查询优化器是多余开销。嵌入式 KV 相比 SQL 的三个系统性优势：C 语言依赖与交叉编译地狱、双重缓存与内存浪费、写锁线程阻塞。详见 [KV 存储引擎 §9.6 SQLite vs 嵌入式 KV](https://github.com/orbsh/wiki/blob/main/kv-storage-engine.md#106-sqlite-vs-嵌入式-kv开源项目的隐形代价)。
+**没有复制，也没有共识**：引擎是单节点自治的；联邦裁决（ADR-0013）下状态不跨节点复制，数据留在它的家节点，登录态与用户数据同理，不做全局同步。跨节点身份由 well-known 协议在部署面认证，批量数据交换走摊位与资源面（§6），不走共享存储。
 
-**分层选择**：
+**SlateDB + S3 是未落地的配置方向**：`data { engine "slate"; s3 { … } }` 的形状已定，adapter 未落，本仓库没有代码路径打开它；它不是默认路径。存入对象存储的设想是把复制交给 S3、冷数据退化到对象读，但目前的运行形态是本地 Fjall。
 
-| 数据类型 | 默认方案 | 备选 | 理由 |
-|:---|:---|:---|:---|
-| 摊位状态（用户数据） | SlateDB + S3 | Fjall（单机/离线） | S3 自动复制，无需手动同步 |
-| 摊位状态（延迟敏感 + 需强一致复制） | TiDB 模式（每个摊位 = Region） | — | **数据级 Raft 复制**，属 TiDB/TiKV 范畴（外部现成方案，非本架构默认路径） |
-| 配置/引擎内部元数据 | 本节点存储（控制平面单写，ADR-0025 后即数据面 okm 实例） | — | 单一逻辑写入者使共识失去必要性；见 §分发层 |
-| 脚本/图片（静态资产） | 文件系统同步（git / S3） | — | 静态资产不是数据，不需要共识 |
+## 3. 数据放在哪里
 
-**摊位状态的 TiDB 模式**：每个摊位天然是一个 shard 边界。摊位:user:alice 独立一个 Raft Group（3 副本），摊位:user:bob 独立另一个。写放大始终 3x，不随摊位数量增长。这和 TiDB 的 Region 模型一致——摊位是天然的分片边界。**但属数据级 Raft 复制**——此分支需要摊位数据跨节点复制，是「分片 + Raft」强一致路径，应直接落现成的 TiKV / TiDB 分片机制（或 FoundationDB 得全局事务），非此架构的默认路径（默认 SlateDB+S3 / Fjall+落湖；元数据每节点独立，不引入共识）。
+| 数据 | 位置 | 说明 |
+|:---|:---|:---|
+| Realm 目录 | 根 ns 256 `RealmRow` | 每个持久 realm 一行：`id → (name, created_at)`，`by_name` 索引，`HighWater(id)` 发号（ADR-0050） |
+| 事件平面 | realm 前缀下 ns 20–25、27 | `EventName`、`InstanceKeyRegistry`、`MqData`、`MqCursor`、`EventRoute`、`TimerEntry`；布局见 event-flow §7 |
+| 布局版本标记 | ns 26 `PlaneVersion` | 单行标记，首 boot 种子、此后每次 boot 校验（ADR-0040 Update；后续裁定由 per-table faces 取代，该项尚未实施，当前代码仍校验此标记） |
+| 摊位身份与定义 | ns 30 `BoothName`、31 `BoothDef`、32 `CodeBlob` | 类型 id 与数据 ns 的分配、定义行、内容寻址的代码字节（ADR-0026、ADR-0027） |
+| 摊位状态 | 类型 ns `100 + booth_id` 内的 collections | 类型声明的 collection/document；所有实例共享类型 ns，实例只是 document（ADR-0026 §2） |
+| 资源授权 | ns 36 `Grant`、38 `ResourceSecret` | 外部耐久数据的授权与凭据（ADR-0048/0049/0062；见 §6） |
+| 物理分区注记 | `#[ok_partition(1)]` 只在 `MqData` 上 | okm 引擎的 compaction 分组，与事件面的“切片 = instance key”是两回事（ADR-0041） |
 
-**大部分场景用 SlateDB + S3**：除非真的需要 <1ms 写延迟 + 强一致，否则 SlateDB + S3 更简单。S3 处理复制，成本低 20 倍，运维无 Raft/PD/Region 调度。
+## 4. Realm：一行一个域，id 是键前缀
 
-通过将 Fjall + 多模态嵌入式运行时揉进同一个单体二进制文件中，消除了现代架构中常见的冗余和嵌套。如果把这套架构里的 Fjall 剔除换成 Redis，整个系统将发生严重的**底层架构退化（Structural Regression）**：
+Realm 的身份是 `RealmId`：`Persisted(u32)` 来自 `realms` 表，单调分配、永不复用；`Ephemeral(u128)` 是进程内铸造的 uuidv7，从不写存储、没有前缀。两类 id 的 serde 形状是带 tag 的相邻枚举（`{"kind": …, "id": …}`）——标签在编码里，同一个数字落在两个 tag 下是两个不同的域（ADR-0050 §1）。
 
-| 核心维度 | Fjall + 多模态嵌入沙箱（原架构） | 替换为 Redis 的退化形态 |
-|---------|---------------------------------------------|---------------------------|
-| **集群内聚度** | 纯 Rust 单体。摊位注册/路由的元数据由控制平面单写 + 节点缓存（数据落 Fjall+湖 或 SlateDB+S3）。 | 割裂的应用服务器矩阵 + 外部独立的 Redis 实例 + 复杂的 Redis Sentinel/Cluster 运维线。 |
-| **计算局部性** | 计算紧贴存储（Compute Near Data）。多语言虚拟机内存指针直接映射磁盘 Buffer。零网络 RTT，走 CPU 总线速度。 | 计算远离存储。网关每次收请求必须打开 TCP 连接，数据打包成文本型 RESP 协议跨进程传输，重新背负 1.0ms–3.0ms 的网络往返延迟（RTT）。 |
-| **零拷贝** | Rust 生命周期系统（`serde(borrow)`）让多语言虚拟机直接用指针读取磁盘 Buffer，无新内存申请。 | 数据必须在 Redis 侧打包、经 Socket 传输、在 Rust 客户端解包，在堆内存申请新空间大块拷贝。高频内存分配与 GC 开销。 |
-| **多线程并行** | 元数据单写 + Tokio 异步协程多核高并发，Fjall 多线程 LSM 异步刷盘，Steel/PyO3 各走独立 OS 线程，全网无中心化吞吐卡死。 | Redis 单线程事件循环，一旦运行复杂 Lua 脚本或重度 CPU 计算，全球所有其他读写请求瞬间死锁卡死。 |
-| **Scale-to-Zero** | Fjall LSM-Tree 将不活跃冷状态高度压缩为磁盘 SSTables。Agent 睡着时 RAM 消耗 0 字节。百万级 Agent 也无内存压力。 | Redis 纯内存数据库，所有数据全量躺在物理内存里。智能体扩大到 1 万或 100 万个时，硬件账单指数级爆炸。 |
-| **Token 优化** | 后台静默触发"环境梦境整理（Ambient Consolidation）"，自动将长时文本 Sink 进 S3。 | 必须在应用端写复杂的定时任务（Cron Jobs），高频跨网络去捞内存数据再执行归档。 |
-| **系统复杂度** | 极致极简。1 个可执行文件，0 个外部数据库配置文件，解压即组网。 | 高运维负荷。需要维护多套发布流水线、外部连接池监控以及缓存击穿/雪崩的防御代码。 |
+**根表**：`RealmRow` 住根 ns 256，`id → (name, created_at)`，`by_name` 文本索引供按名打开用，`HighWater(id)` 是持续向上的 id 水位——删掉 realm 的行后水位不回退，所以被销毁的 id 不会发给新 realm。`RealmSet::open(name)` 命中就返回已有句柄，未命中就分配下一个 id 并写行：**打开即创建**；`main` 是普通持久 realm（空库第一次启动分配 id 1），没有不带前缀的“系统 realm”（ADR-0050 §4）。
 
-**一句话总结**：把 Fjall 换成 Redis，是用系统长期的"运行期高延迟、带宽开销、内存账单膨胀以及单线程死锁风险"，去仅仅换取"在第一周开发时少写几行存储适配代码"的短暂偷懒。没有 Redis 集群的心跳同步紊乱，没有 PostgreSQL 昂贵的连接池耗尽与 SQL 树解析开销，没有 JavaScript（Rivet）运行时的冗余与弱类型妥协。在 Rust 语言的底层安全原语之上，构建了一套元数据单写自治、数据存算分离（Fjall+湖 / SlateDB+S3）的分布式智能体系统。
+**前缀即隔离**：持久 realm 的键是 `[u32 BE id][ns 2B][slot…]`，一个 realm 的全部键是它 id 四字节下的一段连续区间。`NamedRealm` / `MqStore` 句柄在构造期绑定前缀，一个域里的代码拿不到另一个域的句柄；跨域访问在类型上不可表达。
 
-**Lua 脚本的工程断层**：Redis 为挽救吞吐量引入的 Lua 脚本，除了单线程死锁风险外，还导致主技术栈（Rust/Go）与脚本层发生工程学与调试断层——失去强类型保护、单元测试和 IDE 感知提示。
+**销毁**：`destroy` 先丢掉内存里的 realm 句柄（实例、executor、streams、在途调用随之结束），再删根表中的行与该前缀的整段键；id 水位仍记得它，因此永不复用（ADR-0050 Consequence）。临时 realm 的 destroy 只有前半步：它没有行也没有前缀，丢弃句柄就是全部。域之间不嵌套（ADR-0050 §7）：临时 realm 不能再建 realm。
 
-### 3.3 摊位读写 API：ctx.store.emit（单 API）
+**临时 realm（job 作用域）**：`RealmSet::create_ephemeral` 铸造 uuidv7、配一个独立的 `MqStore::mem()` 引擎；它没有行、不占 id 水位、没有任何持久化。Dispatch 用它承载“定义随任务到达”的工作（ADR-0051）：声明作为数据（类型名、body、storage、calls）随 job 进入，realm 建临时域、在其中注册类型、执行 ops、最后销毁，只有帧与 `JobOutcome` 越过边界。持久 realm 是唯一持有 `ctx.dispatch` 门的域；临时 realm 的门是 `None`，因此不能继续派发（ADR-0056）。
 
-摊位的持久化面只有一套 API——`ctx.store.emit(op)`，携带 okm Collection 指令作用于**本类型声明的 collections**（ADR-0026 §3）：存储隔离在类型层，每个摊位类型占一个真实 okm ns，类型声明的 collections 的 schema 随 interface_schema 上传持久化；实例是类型 ns 内的 document。旧的 `ctx.state` 每实例一份平铺字段文档（`ctx_state_get/set/delete` 点读写）已退役——点模型无法承载 scan/index/reduce，被 collection 接口面取代。独立 meta 实例与 `ctx.metadata` 已随 ADR-0025 撤销：摊位定义是数据面 okm 实例里的 `BoothDef` 表（ns 31，ADR-0040 分段后），注册表/分片映射等是引擎内部结构，不对摊位暴露读写面。**登录状态不在别处**：用户数据（含登录态/历史）绑定所属节点，登录其它节点 = 该节点没有此用户的数据，不做全局同步——跨节点只按 well-known 协议认证身份。
+## 5. 摊位状态的存储：类型 ns 与 collections
 
-```rust
-// Booth 状态（数据面 okm 实例：本地 Fjall 或 SlateDB+S3）
-// handler 经 ctx bridge 发一条存储指令（wire 上是 JSON，realm 转成 DynamicValue）
-ctx.store.emit(put_document("counters", key, doc))   // 写一个 document
-ctx.store.emit(get_document("counters", key))        // 读一个 document
-// 还有 scan（schema 声明的 AccessMethod）与 reduce（count/high_water/low_water 预设）
-//——同类型跨实例聚合 = 类型 ns 内的普通 scan/reduce，不再需要 projection booth
-```
+**类型 ns 分配**：注册一个类型时，`BoothName`（ns 30）的唯一字典给它发 `booth_id`，并分配数据 ns `100 + booth_id`；号位单调、永不复用。类型定义写在 `BoothDef`（ns 31）一行里：`name`、`language`、`encoding`（0 = json、1 = acc）、`idle_ttl_secs`、`code_sha256` 指针，以及 introspected schema 的动态段；代码字节写 `CodeBlob`（ns 32），键是 `sha256` 的 32 字节，同码重注册去重，内容寻址即不可变的版本身份（ADR-0027）。
 
-| API | 数据类型 | 存储 | 复制 |
-|:---|:---|:---|:---|
-| `ctx.store.emit` | 摊位状态（类型声明的 collections） | 数据面 okm 实例：SlateDB + S3（默认）/ Fjall | S3 自动处理 / 无复制 |
+**schema 上传一次**：注册时 host 通过 `carrier::introspect` 调一次 `interface_schema()`（脚本声明的 receives、wildcard_receives、hooks、lifecycle、storage 都在里面），解析出的 schema 随 `BoothDef` 持久化；执行路径永不重新自省——boot 重载直接用存储里的 schema 行（行赢）。注册的副作用链在 `crates/realm/src/store_exec.rs` 的 `StorePlan::from_schema`：取类型 ns 与持久 schema 副本，把 `storage.collections` 解析成 collection schema、索引/reduce 槽位，组装成类型的存储路由表。
 
-### 3.4 分布式架构拓扑
+**ctx.store 的唯一接口**：摊位持久化只有 `ctx.store(op)` 一套指令，`op` 是一条 okm Collection 语义操作（collection 名 + 操作 + 参数），由 realm 在类型 ns 上重建 `DynamicCollection` 执行，返回 `DynamicValue`。操作集是 `put_document`、`get_document`、`delete_document`、`put_fields`、`get_fields`、`delete_fields`、`scan`（按声明的索引）、`reduce_get`（按声明的 reduce 组读）；寻址绑定本类型的 ns，跨类型访问不可表达（ADR-0026 §3）。没有第二套按实例点的状态 API，也没有摊位自定义的另一张表——集合名称必须在类型自己的 schema 里声明，否则执行报错。
 
-```
-┌─────────────────────────────────────────────┐
-│ ctx.store.emit (Booth 状态) ──► 数据面 okm 实例 │ ← 本地 Fjall 或 SlateDB+S3
-│ booth 定义/注册表等内部元数据 ──► 同一实例      │ ← 控制平面单写（ADR-0025）
-└─────────────────────────────────────────────┘
-            │
-            ▼
-┌─────────────────────────────────────────────┐
-│ Fjall/SlateDB 存储（单一 okm 实例，一个目录）   │
-└─────────────────────────────────────────────┘
+**静态表与动态集合同字节**：框架自己的表（§3）是编译期 derive 的静态 collection；摊位类型的 collections 是运行时 `DynamicCollection`，两者遵循 okm ADR-0025 的 byte-equality——同样的 collection schema 写出的键/值字节完全一致。schema 在注册期上传并编译成 `StorePlan`，运行期只消费它；类型的所有实例共享一个 ns，同类型跨实例聚合就是该 ns 上的 `scan` / `reduce_get`，类型之间的隔离由 ns 前缀保证。
 
-联邦节点之间：well-known 协议认证身份，无共享存储、无共识日志、无全局登录同步
-```
+**状态与驻留分离**：实例的驻留内存（解释器、临时变量、流会话）可以丢弃；持久化的唯一承诺是类型 collections 里的行（以及框架自己的元数据表）。实例驱逐后下次激活从 collections 重建；定义与代码同样从 `BoothDef` / `CodeBlob` 读回。临时 realm 的类型 ns、定义与 collections 全部落在它的内存引擎里，销毁即消失。
 
-### 3.5 Fjall 与 SlateDB 的现状
+## 6. 边界数据面：资源授权
 
-- **Fjall 是唯一建成的引擎**：纯 Rust LSM-Tree，进程内嵌入，零网络开销；单节点、单目录、单 okm 实例（ADR-0025 Plan A：booth 定义并入数据面）。
-- **SlateDB + S3 只有配置形状**：okm 侧的 adapter 未落，`engine "slate"` 能在 kdl 里解码，`Engine` 的 `TryFrom` 会拒绝它并指向 okm adapter。它不是默认路径，也还不能运行。
-- **强一致复制不在本架构内**：ADR-0013 的联邦裁决下，状态不跨节点复制，数据留在它的家节点；确实需要 TiDB/FoundationDB 语义的场景是另一套系统，不在这里自建。
-- **单 API**：`ctx.store.emit` 是摊位唯一的持久化面（ADR-0026 §3），定义与注册表住在同一实例，不对摊位暴露第二套 API。
+外部耐久数据不写进 aura 的 okm 引擎——它在别处的 store 里（git 仓库、对象桶、归档库、远程 PostgreSQL）。aura 里只存**授权**与**凭据**：`Grant`（ns 36）按 kind 一行（行键 `disc + 序号`）描述 base、mode、desc、secret name；`ResourceSecret`（ns 38）存该授权指名的钥匙；两者分居不同 ns 使“读授权的代码读不到钥匙”成为 schema 事实（ADR-0048/0049）。
 
-→ 引擎对比的立场见 wiki：`kv-storage-engine.md`（Fjall / SlateDB / SurrealKV）与 `redis-critique.md`。
+`KINDS = [git, object, archive, sql]`：前三个是文件类机制，节点负责传输，store 保存自己的历史（版本表已随 ADR-0049 退役）；`sql` 只支持远程 PostgreSQL，由节点执行语句并返回 `{columns, rows, rows_affected}`，不搬任何字节，本地数据库被视为部署面的 mount 而非 grant（ADR-0062）。文件类的租户前缀由框架按 `Instance.owner` 组合成 `<base>/<tenant>/<kind>/<remote>`，脚本不能自己指定前缀；`ctx.resource` 是摊位触碰这些外部数据的唯一面，凭据永不下发给脚本。
 
-### 3.6 SlateDB + S3：形状已定，adapter 未落
+## 7. 键空间纪律
 
-```
-[Client] → [无状态 gRPC Pod] → [SlateDB] → [S3 桶]
-                ↑
-          任意 Pod 可服务（S3 是真理源）
-```
+事件面与 meta 面的低位块是编译期固定号段：事件面 20–29、meta 面 30–39、摊位类型从 100 起；根表 256 在所有框架段与摊位段之上。号位永不复用：一个 ns 一旦属于某张表，就不再给另一张表；新框架表从空段取号并同步 [event-flow.md §7](event-flow.md)（双语）。任何 `#[ok_ns]` / `#[ok_partition]` 注解改动必须同步该页——权威定义住代码。
 
-这张图是**目标形态**，不是现状：本仓库没有任何代码路径打开 SlateDB。它成立的前提是 okm 提供 S3-backed 引擎，届时 `ctx.store.emit` 的指令形态不变（存储隔离在类型 ns，与引擎无关）。
+键是定宽二进制段、无文本分隔符；开放词汇（事件名、instance key）不占真实 ns，走代理 id 字典：`EventName`（ns 20）与 `InstanceKeyRegistry`（ns 21）；封闭词汇（摊位类型）才配真实 ns（`BoothName` ns 30）。字符串文本索引是无长度前缀的变长末位字段，查询按前缀扫行再逐行比较精确值。完整字段布局与发号/reduce 形态见 [event-flow.md §7](event-flow.md)。
 
-选它的理由仍成立：写入与 Fjall 同为 MemTable 攒批，复制交给 S3；命中 Block Cache 的热数据仍是 μs 级，冷数据退化为 S3 Range Get 的 ms 级——Agent 场景（最近对话热、历史冷）可接受。代价要写明：SlateDB 的 WAL 在本地盘，flush 到 S3 之前的窗口丢失即真丢失。
+`PlaneVersion`（ns 26）是当前代码里的布局版本闸门：首 boot 写入标记，此后每次 boot 校验，版本不匹配即拒绝启动并给出清库指引——低段重编号后旧行不能按新表读，这一失败必须是启动错误而不是静默误解码（ADR-0040 Update）。ADR-0040 后来裁定由 per-table 的 version face 取代这个标记（2026-11-09），该单位尚未落地，因此 boot 仍走此闸门。
 
-### 3.7 配置面：一个存储平面
+## 8. 配置面：一个存储平面
 
 ```kdl
-// aura.kdl：node / data 两个块；没有 meta 块（ADR-0025 Plan A 撤了第二实例）
+// aura.kdl
 node {
     id "home-node"
     realm "main"
+    code_base_url "https://files.example/aura/code"   // 可选；远端代码引用的前缀
 }
 data {
-    engine "fjall"      // memory | fjall；slate 会在 TryFrom 处被拒绝
+    engine "fjall"        // memory | fjall；slate 只在配置形状里存在
     path "/var/lib/aura"
 }
-```
-
-**状态**：`RootConfig` 的解析器已落地（knus），但 CLI 目前恒用 `EngineConfig::default()`、不读配置文件，`Engine::start` 也恒开 `main` realm——`node.realm` 这个字段还没有消费者。PLAN Phase 4 记着这条。
-
-| 任务 | 状态 | 说明 |
-|:--|:--|:--|
-| okm 引擎绑定（`VirtualStorage` / `Collection`） | ✅ 已落地 | 单实例、单目录、realm 前缀隔离 |
-| Distribution / Raft | ❌ 已删除 | ADR-0013：联邦架构里没有通向共识的路径 |
-| `aura.kdl` 解析器 | ✅ 已落地 | `RootConfig`；无 `meta` 块 |
-| CLI 读取配置 / `node.realm` 生效 | ❌ 未落 | CLI 恒用默认配置；改 realm 需先接这条 |
-| 摊位层适配 | 0 | `ctx.store.emit` 指令形态不变 |
-
-### 3.8 用户意志主导的多模态路由机制（User-Driven Polyglot Routing）
-
-在传统的 FaaS（如 Windmill）或重型智能体框架中，通常是由"系统架构或框架"死板地规定："这个步骤必须用 Python 跑，那个步骤必须用 JS 跑"。这本质上是对 AI 自由度和人类开发意志的束缚。
-
-在本架构（Fjall + Polyglot Core）中，我们彻底打破这种死板的框架绑架。**用什么语言来执行决策、重构代码或处理数据，完全由"用户下达的指令"或"AI 智能体自发生成的策略"动态决定。** Rust 的主摊位控制台只负责提供一个没有任何偏见的、纯粹的多语言执行沙箱（Polyglot Engine Room）。
-
-#### 用户驱动的状态指令协议
-
-```rust
-// src/store.rs - 用户驱动的多语言执行提案
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub enum EngineType {
-    Steel,  // 嵌入式脚本：Lisp 策略引擎
-    PyO3,   // 嵌入式脚本：Python AI/数据引擎
-    Wasm,   // 沙箱运行时：第三方不信任代码（通常用 Rust 编写 .wasm）
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub enum EngineCommand {
-    UpdateBoothState {
-        agent_id: String,
-        serialized_context: Vec<u8>,
-    },
-    TerminateBooth {
-        agent_id: String,
-    },
-    // 用户或 AI 动态发起的任意语言执行提案
-    DispatchUserScript {
-        agent_id: String,
-        engine: EngineType,      // 用户决定的语言类型
-        script: String,          // 用户提交的动态脚本
-        target_function: String, // 要调用的目标函数
-        input_payload: Vec<u8>,  // CBOR 编码的动态输入数据
-    },
+mq {
+    cursor_ttl "30d"      // 事件游标保留承诺，必须带单位 s/m/h/d
 }
 ```
 
-当用户提交 `DispatchUserScript` 时，本地状态机根据用户选择，将物理内存指针映射到对应的语言虚拟机。运行期交接棒流程为：从 Fjall LSM-Tree 中读出 CBOR 编码的摊位状态（零网络延迟）→ 解码为 `ciborium::Value` → 根据用户选择的 EngineType 拉起对应的嵌入式虚拟机（Steel/PyO3/Wasm），Host 从 CBOR Value 中取出字段注入虚拟机执行 → 更新结果状态 → 写回本地 Fjall。摊位状态不走网络路径。具体的多语言执行逻辑已在 [§2.2](#22-多语言网关纯-rust-混合-摊位-实现) 的 `exec_steel_lisp` 和 `exec_embedded_python` 中完整实现，此处不再重复。
+CLI 用 `aura --config <path>` 读这份文件；不带 `--config` 时用默认值（`memory` 引擎、realm `main`）。`node.realm` 由 `Engine::start` 打开为引擎的主 realm；其余 realm 经 `RealmSet::open` 按名打开，或经 `register_in` / `call_in` / `emit_in` 等带 realm 名的接口访问。`data.path` 对 `fjall` 是数据目录（缺省时落到临时目录下 `aura-{node_id}`）；`cursor_ttl` 缺省 30 天，写裸数字被拒绝。`venue` 事实不属于 KDL：它由拥有引擎的嵌入方（网关）以 `EngineConfig.venue` 程序化注入，引擎不读其内容（ADR-0061 §3）。`slate` 的 `s3` 块只为配置形状解析，`EngineConfig::try_from` 会按名拒绝该引擎。
 
-#### 用户驱动模式的工程爽点
+## 9. 重启、恢复与销毁
 
-1. **用户拥有"语法免冲突权"**：
-   如果你要写一段需要跟大模型频繁交互、且在 Neovim 里进行深度协作的核心控制策略，你可以立刻下达指令："这一步我用 Steel Lisp 跑"。这能保证你的大脑完全沉浸在括号的几何边界里，彻底免受 Koto 那种隐式空格语义地雷的折磨。
+**Boot**：按配置打开 okm 引擎（`memory` 或 `fjall`）→ 校验/写入 `PlaneVersion` → 打开配置的主 realm（空库时创建 `main` 行）→ 从该 realm 的 `BoothDef` 行重放全部类型注册（带存储的 schema，不再自省）→ 启动轮盘与驱逐器。事件路由、游标、队列、类型状态、持久定时器都在同样的表里，随引擎恢复。
 
-2. **AI 智能体拥有"生态自选权"**：
-   当你托管在云端的 Hermes 大脑发现："接下来的任务需要去读取一个复杂的深度学习 .bin 权重文件，或者分析一段遗留的 PyTorch 矩阵"时，AI 会自己在分布式提案里写明：`engine: EngineType::PyO3`。它通过纯粹的内存指针，直接在当前 Rust 进程里无缝吃掉 Python 的 AI 生态。
+**驱逐不是丢数据**：空闲实例（`idle_ttl`，类型可覆盖，默认 30 秒）或超出 `max_exec` 预算的作业会被收回驻留；收回只丢弃可重建的内存态，类型 collections 里的行与 `BoothDef`/`CodeBlob` 不受影响，下次激活再建实例。持久事件的整理由游标水位线与 `cursor_ttl` 的保留承诺约束（ADR-0039 §2）；瞬态投递（ADR-0058）本就不落行，不在恢复范围。
 
-3. **多语言在 Fjall 磁盘里的统一**：
-   不管用户刚才任性地选了 Lisp 还是 Python，它们对智能体状态的修改（Mutation），最终都会被反序列化回最基础的二进制内存块（`Vec<u8>`），写回本地 Fjall。
+**存储清库**：布局版本不匹配时启动失败并提示清除数据目录后重新注册类型——旧布局的定义、代码 blob 与队列都不能按新表解读。没有跨版本的自动迁移路径。
 
-**框架不再是法官，框架只提供执行能力；用户和 AI 的动态意志决定哪种语言在这一毫秒登上多模态内存舞台。**
-
-
-## 4. 序列化协议分析对比
+**销毁**：销毁持久 realm 会删除它的行与整段前缀键；销毁临时 realm 只丢内存句柄。域外的外部数据（资源 grant 指向的 store）不属于 aura 的销毁范围。

@@ -1,7 +1,7 @@
 # 摊位 API（脚本语言参考）
 
 > 每种语言的脚本契约与 host 函数。中文为主，英文版成对：[English](booth-api-en.md)。
-> 执行模型与设计背景见 [realm.md](realm.md)；自省机制见 [§5.4](realm.md#54-interface_schema)。
+> 执行模型与设计背景见 [realm.md](realm.md)；自省机制见 [interface_schema](realm.md#4-interface_schema统一声明面)。
 
 ## 生命周期（三条线分离）
 

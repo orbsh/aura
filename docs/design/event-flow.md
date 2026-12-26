@@ -133,7 +133,7 @@
    **CodeBlob（ns 32）**（ADR-0027 内容寻址）。
    BoothDef：键 `booth_id u32`（4 B）；值 = `name String` + `language String` +
    `code_sha256 [u8;32]`（代码的指针，不再是代码本身）+ `idle_ttl_secs u64`（0 = 用 realm
-   默认——零 TTL 无意义）+ `encoding u64`（0 = json、1 = cbor，ADR-0037 §2）+
+   默认——零 TTL 无意义）+ `encoding u64`（0 = json、1 = acc，ADR-0037 §2 / ADR-0064；`cbor` 是退役输入别名）+
    `schema` 动态段（introspected schema，结构化 nTLV，非不透明文本）。
    CodeBlob：键 `sha256 [u8;32]`（32 B）；值 = `sha256 [u8;32]` 镜像 + `data Bytes`。
    sha256 即版本身份，同码重注册去重，构造性不可变。

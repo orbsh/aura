@@ -849,7 +849,7 @@ impl Realm {
                     Some(effector_runtime::carrier::HostBridge {
                         functions: fns,
                         storage,
-                        // 字节载荷的汇点：没有就退回 `$cbor` 映射（carrier 的默认行为）。
+                        // 字节载荷的汇点：没有就退回 `$acc` 映射（carrier 的默认行为）。
                         emit_bytes: None,
                         // The venue's own facts (ADR-0061 §3): opaque here, read by the
                         // booth-side SDK in its language. The engine never interprets them.

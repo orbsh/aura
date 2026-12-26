@@ -3,7 +3,8 @@
 > **语言：** [English](0037-typed-storage-plane.md)（主文档） · [中文](0037-typed-storage-plane.zh-CN.md)
 
 **状态：** Accepted（2026-09-28）；§2 于 2026-09-30 由用户的
-双协议裁决修订（见下）。全部已落地：§1（Phase 4.16a python 绑定面
+双协议裁决修订（见下）；二进制 codec 自 2026-12-26 起是 acc（ADR-0064：
+`json | acc`，`cbor` 退役）。全部已落地：§1（Phase 4.16a python 绑定面
 2026-09-30；Phase 4.16b steel Collection 面 2026-09-30）与 §2
 （Phase 4.16c typed 宿主帧 + 声明式双编码 2026-09-30）。由用户的合同质疑引发：
 python/steel 有直接绑定的 Collection 面（okm 的嵌入器用法，
@@ -38,7 +39,7 @@ ADR-0026 §3 的合同："`ctx.store` 恰好暴露一个接口——
 ## 决策
 
 **裁决——进程内直绑；进程外走 typed host channel；通道编码按摊位声明、
-双协议（json/cbor，用户裁决 2026-09-30 替换整通道 CBOR 计划，见 §2）
+双协议（json/acc——`cbor` 由 ADR-0064 退役；用户裁决 2026-09-30 替换整通道二进制计划，见 §2）
 ——存储操作是通道帧里的一个类型，不是为存储新开一套编码。**
 
 ### 1. 进程内载体（python / steel）：绑定面，无翻译
@@ -73,22 +74,23 @@ parent → child   {"host_reply": {"ok": <typed>}}
 - **编码按摊位声明，双协议（用户裁决 2026-09-30，替换整通道单编码
   计划）**：通道带两种编码，由声明选择——`BoothType::encoded(Encoding)`
   （`aura-booth` 重导出 `induction_protocol::Encoding`：拥有管道帧词汇表的
-  扩展协议 crate，`induction` 仓 ADR-0001；serde 值 `json`/`cbor`，
-  持久化为 `BoothDef.encoding` 字段）与远程线上的 `ToolCall.encoding`
-  （进程内：realm 下传；远程：随调用到节点）。`Json` = 换行分隔行，
-  stdlib 可达的默认，所有摊位都骑它；`Cbor` = 每帧一个
-  自定界文档（无行终止符——ciborium 恰好读声明的字节数，阻塞管道上
-  连续解码逐帧落位）。子进程经 spawn 注入的 `BGI_ENCODING` env 得知
-  编码——不追加 argv（fifo 形恰好传 `[req rep]`，生成的参数会破作者
-  `def main` 的 arity）。逼出双形的实测事实：nu 0.115 没有 CBOR 编解码
-  ——入口判据（ADR-0035 §3：任何语言用 stdlib 解析器就能到达）对整通道
-  CBOR 是硬墙。CBOR 声明撞上 nu fifo spec = 启动期错误，绝不静默降级。
-  下面的类型化在两种编码下同样成立——编码改编解码，类型化改词汇表；
-  正交两轴。第三种编码仍由 Windmill 判据把关：解析驱动不了只有解析
-  才能做对的动作，就不建。
+  扩展协议 crate，`induction` 仓 ADR-0001；serde 值 `json`/`acc`，
+  持久化为 `BoothDef.encoding` 字段，0 = json、1 = acc；`cbor` 是退役拼写，
+  解析为 `acc`——induction ADR-0004、aura ADR-0064）与远程线上的
+  `ToolCall.encoding`（进程内：realm 下传；远程：随调用到节点）。
+  `Json` = 换行分隔行，stdlib 可达的默认，所有摊位都骑它；`Acc` = 每帧一个
+  无帧头的 acc variant 值（自定界：variant 头带载荷长度，阻塞管道上连续
+  解码逐帧落位——不需要行终止符）。子进程经 spawn 注入的
+  `INDUCTION_ENCODING` env 得知编码——不追加 argv（fifo 形恰好传
+  `[req rep]`，生成的参数会破作者 `def main` 的 arity）。逼出双形的实测
+  事实：nu 0.115 没有 acc 编解码——入口判据（ADR-0035 §3：任何语言用
+  stdlib 解析器就能到达）对整通道二进制 codec 是硬墙。非 json 声明撞上 nu
+  fifo spec = 启动期错误，绝不静默降级。下面的类型化在两种编码下同样
+  成立——编码改编解码，类型化改词汇表；正交两轴。第三种编码仍由
+  Windmill 判据把关：解析驱动不了只有解析才能做对的动作，就不建。
 - **类型化消灭文档层错误**：`{"op":"put_docment"}` 的拼写错误静默
   通过 `from_value` 前的文本层、在 serde 才炸；类型化帧的 op 判别在
-  帧结构层，CBOR tag/字段号拼错 = 解码失败 = 错误值，无静默路径。
+  帧结构层，帧字段号拼错 = 解码失败 = 错误值，无静默路径。
 - **wasm 不动**：wasm 的 OpFrame 字节缝（`aura_host.emit`）本就是这个
   立场的既有实现——引擎调用层字节，不是文档；ADR-0026 §3 的"wasm 不走
   动态指令路径"继续成立。
@@ -123,8 +125,8 @@ python/steel 不再经过这条缝；bgi/nu 摊位读的是类型化 store 帧�
 - **过渡期 = 两种正确形态并存**：§1 落地后 python/steel 用绑定、bgi/nu
   仍走 JSON 缝——§2 落地后**入口**形状统一（两种编码下的类型化帧）；
   绑定与帧的分层正是 §2 的载体分层意图，不是残留。
-- **双编码是实测让路，不是对冲**：原整通道 CBOR 计划死于 nu 的 stdlib
-  （没有 CBOR 编解码，把编解码塞进一门语言的能力面正是入口判据禁止的
+- **双编码是实测让路，不是对冲**：原整通道二进制计划死于 nu 的 stdlib
+  （没有二进制编解码，把编解码塞进一门语言的能力面正是入口判据禁止的
   library tax）。声明带两种编码而非一次整体升级——每个摊位终身恰好
   用一种、通道不按帧协商；第三种编码仍关在 Windmill 判据后面。
 
@@ -154,7 +156,7 @@ python/steel 不再经过这条缝；bgi/nu 摊位读的是类型化 store 帧�
   遮蔽常驻会话里的真函数）。bgi 的 `exchange()` 按 §2 的 typed 帧形状
   **已落地**（4.16c）：`{"host": {"type": …}}` 反序列化进类型化枚举再
   映射回桥表（判别符错 = 解码失败 = 错误值，静默查表落空已消失）；会话
-  编码=声明（JSON 行 / 自定界 CBOR 文档），经 `BGI_ENCODING` spawn env
+  编码=声明（JSON 行 / 无帧头 acc variant 值），经 `INDUCTION_ENCODING` spawn env
   传给子进程；exec 一次性载体同字段；wasm 不动。
 - **aura**（4.16a/b）：`run_job` 的 script 臂从 `StorePlan.entries`
   填槽，引擎闭包捕获**裸 realm-mq 句柄**——注入的 `Collection` 自绑
@@ -175,6 +177,6 @@ python/steel 不再经过这条缝；bgi/nu 摊位读的是类型化 store 帧�
 - **排期**：按预定顺序落地——4.14 闸门 2/3 与 4.15 先行（nu 垫片 +
   PTY 退役走过渡 JSON 缝；垫片与缝的形态解耦，§3.1 已记；信封合并给了
   host 通道与 call 通道同一形状），随后本 ADR §1（绑定，4.16a/b）与
-  §2（类型化帧 + 声明式双编码，4.16c）。CBOR 一半到达的形态**不是**
+  §2（类型化帧 + 声明式双编码，4.16c）。二进制一半到达的形态**不是**
   本文最初勾勒的整通道升级，而是声明式双编码（用户裁决 2026-09-30）：
   nu 的 stdlib 墙把单升级计划实测判死。

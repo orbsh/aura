@@ -38,6 +38,6 @@ optional = true
 workspace = true
 
 [dev-dependencies]
-# The attachment door is exercised on the wire form: a declaration encoded as CBOR, the codec the
+# The attachment door is exercised on the wire form: a declaration set encoded as acc, the codec the
 # envelope itself rides.
-ciborium = "0.2"
+induction-protocol = { git = "https://github.com/orbsh/induction", branch = "main" }

@@ -141,3 +141,7 @@ Decisions live in `docs/adr/`; the design in `docs/design/` (`storage.md`, `real
   PostgreSQL 18.7 through both faces. Not built: the WIRE face (a booth asking the node directly) —
   the file kinds do not have one either. `numeric` stays refused: `postgres-types` ships no NUMERIC
   codec, so the sentence names `::text` and a live test checks that cast works
+
+## The binary codec is acc — 2026-12-26
+
+- [x] The booth frame codec and the declaration envelope are acc (ADR-0064): `aura_booth::Encoding` re-exports `induction_protocol::Encoding { Json, Acc }` (induction 0.3.0, induction ADR-0004); `BoothDef.encoding` 1 = acc; the `boothset` attachment is `application/acc` decoded through `decode_acc_value`; ciborium leaves `aura-realm` and `aura-engine`'s dev-deps. Witness: `realm::dispatch_realm::both_media_decode_to_the_same_declarations`, `engine::dispatch_job` (boothset attachment), `engine::exec_booth::induction_acc_booth_store_emit_roundtrip`.

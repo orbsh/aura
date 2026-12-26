@@ -492,39 +492,39 @@ async fn induction_nu_booth_store_emit_roundtrip() {
     );
 }
 
-/// ADR-0037 §2 (4.16c): a booth DECLARED with the CBOR codec runs the
+/// ADR-0037 §2 (4.16c): a booth DECLARED with the acc codec runs the
 /// full realm path on it — upload introspection spawns the throwaway
-/// child in CBOR (the schema frame round trip rides the binary codec),
-/// and the store round trip crosses TYPED frames over CBOR (the
+/// child in acc (the schema frame round trip rides the binary codec),
+/// and the store round trip crosses TYPED frames over acc (the
 /// declared codec drives both directions, no silent JSON fallback).
 #[tokio::test]
-async fn induction_cbor_booth_store_emit_roundtrip() {
+async fn induction_acc_booth_store_emit_roundtrip() {
     let engine = Engine::start(&Default::default())
         .await
         .expect("engine boot");
     engine
         .register(
-            BoothType::script("bin-store-cbor", "induction", bin("induction_loop"))
-                .encoded(aura_booth::Encoding::Cbor),
+            BoothType::script("bin-store-acc", "induction", bin("induction_loop"))
+                .encoded(aura_booth::Encoding::Acc),
         )
         .await
         .unwrap();
 
-    // Introspection resolved the plan over the CBOR throwaway channel.
+    // Introspection resolved the plan over the acc throwaway channel.
     assert!(
         engine
             .realm
             .lock()
             .await
-            .plan_of("bin-store-cbor")
+            .plan_of("bin-store-acc")
             .is_some(),
-        "the CBOR-declared booth's schema frame round trip resolved a plan"
+        "the acc-declared booth's schema frame round trip resolved a plan"
     );
 
     let out = engine
         .invoke(
             InstanceId {
-                booth_type: "bin-store-cbor".into(),
+                booth_type: "bin-store-acc".into(),
                 key: InstanceKey::Named("s1".into()),
             },
             "store_round_trip",

@@ -201,7 +201,7 @@ pub struct BoothDef {
     /// meaningless, not "instant").
     pub max_exec_secs: u64,
     /// Declared frame codec of the process carriers (ADR-0037 §2):
-    /// 0 = json, 1 = cbor.
+    /// 0 = json, 1 = acc.
     pub encoding: u64,
 }
 
@@ -289,10 +289,10 @@ impl BoothDef {
                 code_sha256: code_hash(&def.source),
                 idle_ttl_secs: def.idle_ttl_secs.unwrap_or(0),
                 max_exec_secs: def.max_exec_secs.unwrap_or(0),
-                // The codec's u64 wire form (ADR-0037 §2): 0 = json, 1 = cbor.
+                // The codec's u64 wire form (ADR-0037 §2): 0 = json, 1 = acc.
                 encoding: match def.encoding {
                     aura_booth::Encoding::Json => 0,
-                    aura_booth::Encoding::Cbor => 1,
+                    aura_booth::Encoding::Acc => 1,
                 },
             },
             def.schema.as_ref().map(crate::value::json_to_dyn),
@@ -316,7 +316,7 @@ impl BoothDef {
                 code: None,
                 encoding: match self.encoding {
                     // 0 = json (the default every registration starts from).
-                    1 => aura_booth::Encoding::Cbor,
+                    1 => aura_booth::Encoding::Acc,
                     _ => aura_booth::Encoding::Json,
                 },
                 idle_ttl_secs: (self.idle_ttl_secs > 0).then_some(self.idle_ttl_secs),

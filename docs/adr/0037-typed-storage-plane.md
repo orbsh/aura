@@ -3,7 +3,8 @@
 > **Languages:** [English](0037-typed-storage-plane.md) (primary) · [中文](0037-typed-storage-plane.zh-CN.md)
 
 **Status:** Accepted (2026-09-28); §2 AMENDED 2026-09-30 by the user's
-dual-protocol ruling (below). ALL LANDED: §1 (Phase 4.16a python binding
+dual-protocol ruling (below); the binary codec is acc since 2026-12-26
+(ADR-0064: `json | acc`, `cbor` retired). ALL LANDED: §1 (Phase 4.16a python binding
 face 2026-09-30; Phase 4.16b steel Collection face 2026-09-30) and §2
 (Phase 4.16c typed host frames + declared dual-encoding 2026-09-30).
 Raised by the user's contract challenge: python/steel
@@ -48,8 +49,8 @@ the best one:
 
 **RULING — in-process: bind; out-of-process: a typed host channel; the
 channel's encoding is DECLARED per booth — the dual-protocol shape
-(json/cbor, user ruling 2026-09-30 replacing the whole-channel-CBOR
-plan; §2) — storage is one type among the channel's frames, not a new
+(json/acc — `cbor` retired by ADR-0064 — user ruling 2026-09-30 replacing the
+whole-channel-binary plan; §2) — storage is one type among the channel's frames, not a new
 encoding invented for storage.**
 
 ### 1. In-process carriers (python / steel): bind, no translation
@@ -91,25 +92,25 @@ parent → child   {"host_reply": {"ok": <typed>}}
   to the node). `Encoding` is `induction_protocol::Encoding` — the extension
   protocol crate that owns the pipe frame vocabulary (ADR-0001 in the
   `induction` repo), re-exported by aura-booth; its serde values are
-  `json`/`cbor`, persisted in `BoothDef.encoding`. `Json` =
-  newline-delimited lines, the stdlib-reachable default every booth
-  rides; `Cbor` = one self-delimited document per
-  frame (no line terminator — ciborium reads exactly the declared bytes,
-  so sequential decodes on the blocking pipe land document-by-document).
-  The child learns the codec through the `BGI_ENCODING` env at spawn —
-  not an appended argv (the fifo shape passes exactly `[req rep]`; a
-  generated argument would break the author's `def main` arity). The
-  measured fact that forced the dual shape: nu 0.115 has no CBOR codec —
-  the entrance criterion (ADR-0035 §3: any language reaches the protocol
-  with its stdlib parser) is a hard wall for a whole-channel CBOR. A
-  CBOR declaration against the nu fifo spec is a spawn-time error, never
-  a silent downgrade. The typing (below) applies under BOTH codecs —
-  the encoding changes the codec, the typing changes the vocabulary;
-  orthogonal axes. The Windmill criterion still gates a third codec:
-  none is parsed until one drives an action only parsing gets right.
+  `json`/`acc`, persisted in `BoothDef.encoding` (0 = json, 1 = acc; `cbor` is
+  the retired spelling parsed as `acc` — induction ADR-0004, aura ADR-0064).
+  `Json` = newline-delimited lines, the stdlib-reachable default every booth
+  rides; `Acc` = one unframed acc variant value per frame (self-delimiting:
+  the variant head carries the payload length, so sequential values on the
+  blocking pipe frame themselves — no line terminator). The child learns the
+  codec through the `INDUCTION_ENCODING` env at spawn — not an appended argv
+  (the fifo shape passes exactly `[req rep]`; a generated argument would break
+  the author's `def main` arity). The measured fact that forced the dual
+  shape: nu 0.115 has no acc codec — the entrance criterion (ADR-0035 §3: any
+  language reaches the protocol with its stdlib parser) is a hard wall for a
+  whole-channel binary codec. A non-json declaration against the nu fifo spec
+  is a spawn-time error, never a silent downgrade. The typing (below) applies
+  under BOTH codecs — the encoding changes the codec, the typing changes the
+  vocabulary; orthogonal axes. The Windmill criterion still gates a third
+  codec: none is parsed until one drives an action only parsing gets right.
 - **Typing kills document-layer mistakes**: a typo'd `{"op":"put_docment"}`
   passes the text layer silently and explodes at serde; with typed frames the
-  op discriminates at the frame-structure layer — a wrong CBOR tag/field
+  op discriminates at the frame-structure layer — a wrong frame field
   number = decode failure = error value, no silent path.
 - **wasm is untouched**: the wasm OpFrame byte seam (`aura_host.emit`) IS this
   stance already implemented — engine-call bytes, not documents; ADR-0026 §3's
@@ -157,7 +158,7 @@ typed.
   binding-vs-frame split is the carrier stratification §2 intends, not
   residue.
 - **The dual codec is a measured concession, not a hedge**: the original
-  whole-channel-CBOR plan died against nu's stdlib (no CBOR codec, and
+  whole-channel-binary plan died against nu's stdlib (no binary codec, and
   adding one to a language's reach is the library tax the entrance
   criterion forbids). The declaration carries two codecs instead of one
   upgrade — every booth rides exactly ONE for its life, the channel never
@@ -200,8 +201,8 @@ typed.
  `exchange()` decodes `{"host": {"type": …}}` into a typed enum mapped
  onto the bridge table (decode failure = error value, the silent
  unknown-op miss is gone); the executor codec is the declared one (JSON
- lines or self-delimited CBOR documents), crossing to the child as the
- `BGI_ENCODING` spawn env; exec one-shot rides the same field; wasm
+ lines or unframed acc variant values), crossing to the child as the
+  `INDUCTION_ENCODING` spawn env; exec one-shot rides the same field; wasm
  untouched.
 - **aura** (4.16a/b): `run_job`'s script arm fills the slot from
   `StorePlan.entries`, engine closures capturing the BARE realm-mq
@@ -228,7 +229,7 @@ typed.
   came first (the nu shim + PTY retirement rode the transitional JSON
   seam; the envelope unification gave the host and call channels one
   shape), then this ADR's §1 (bindings, 4.16a/b) and §2 (typed frames +
-  declared dual-encoding, 4.16c). The CBOR half arrived NOT as the
+  declared dual-encoding, 4.16c). The binary half arrived NOT as the
   whole-channel upgrade this file first sketched but as the declared
   dual codec (user ruling 2026-09-30): nu's stdlib wall measured the
   single-upgrade plan dead.

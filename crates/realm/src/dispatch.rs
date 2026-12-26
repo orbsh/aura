@@ -639,11 +639,26 @@ pub fn decls_of(job: &Job) -> Result<Vec<DeclIn>, DispatchError> {
     }
 
     let booths: Vec<aura_booth::persist::PersistedBooth> = match set.media.as_str() {
-        "application/cbor" => ciborium::de::from_reader(set.bytes.as_slice()).map_err(|e| {
-            DispatchError::Attachment {
-                why: format!("`{BOOTHSET_ATTACHMENT}` is not decodable as CBOR: {e}"),
+        "application/acc" => {
+            let (mut value, lifted) =
+                induction_protocol::decode_acc_value(set.bytes.as_slice()).map_err(|e| {
+                    DispatchError::Attachment {
+                        why: format!("`{BOOTHSET_ATTACHMENT}` is not decodable as acc: {e}"),
+                    }
+                })?;
+            if let Some(bytes) = lifted {
+                if !bytes.embed(&mut value) {
+                    return Err(DispatchError::Attachment {
+                        why: format!(
+                            "`{BOOTHSET_ATTACHMENT}` carries acc bytes outside a resolvable field"
+                        ),
+                    });
+                }
             }
-        })?,
+            serde_json::from_value(value).map_err(|e| DispatchError::Attachment {
+                why: format!("`{BOOTHSET_ATTACHMENT}` is not a declarations document: {e}"),
+            })?
+        }
         "application/json" => serde_json::from_slice(&set.bytes).map_err(|e| {
             DispatchError::Attachment {
                 why: format!("`{BOOTHSET_ATTACHMENT}` is not decodable as JSON: {e}"),
@@ -653,7 +668,7 @@ pub fn decls_of(job: &Job) -> Result<Vec<DeclIn>, DispatchError> {
             return Err(DispatchError::Attachment {
                 why: format!(
                     "`{BOOTHSET_ATTACHMENT}` arrived as `{other}`; this door reads \
-                     `application/cbor` or `application/json`"
+                     `application/acc` or `application/json`"
                 ),
             })
         }

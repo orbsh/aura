@@ -365,25 +365,24 @@ fn job_with(attachments: Vec<effector_protocol::Attachment>) -> effector_protoco
     }
 }
 
-fn cbor(bytes: &[aura_booth::persist::PersistedBooth]) -> Vec<u8> {
-    let mut out = Vec::new();
-    ciborium::ser::into_writer(&bytes.to_vec(), &mut out).expect("cbor");
-    out
+fn acc(bytes: &[aura_booth::persist::PersistedBooth]) -> Vec<u8> {
+    let value = serde_json::to_value(bytes.to_vec()).expect("declarations as a value");
+    induction_protocol::encode_acc_value(&value).expect("acc")
 }
 
 #[tokio::test]
 async fn both_media_decode_to_the_same_declarations() {
     let decls = vec![wire_decl("a"), wire_decl("b")];
-    let mut from_cbor = Vec::new();
+    let mut from_acc = Vec::new();
     for incoming in
         aura_realm::dispatch::decls_of(&job_with(vec![effector_protocol::Attachment {
             name: "boothset".to_string(),
-            media: "application/cbor".to_string(),
-            bytes: cbor(&decls),
+            media: "application/acc".to_string(),
+            bytes: acc(&decls),
         }]))
-        .expect("cbor decodes")
+        .expect("acc decodes")
     {
-        from_cbor.push(incoming.into_decl().await.expect("cbor materialises"));
+        from_acc.push(incoming.into_decl().await.expect("acc materialises"));
     }
 
     let json_bytes = serde_json::to_vec(&decls).expect("json");
@@ -400,14 +399,14 @@ async fn both_media_decode_to_the_same_declarations() {
     }
 
     let names = |d: &[BoothDecl]| d.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
-    assert_eq!(names(&from_cbor), vec!["a".to_string(), "b".to_string()]);
-    assert_eq!(names(&from_json), names(&from_cbor), "one payload, two codecs");
+    assert_eq!(names(&from_acc), vec!["a".to_string(), "b".to_string()]);
+    assert_eq!(names(&from_json), names(&from_acc), "one payload, two codecs");
     assert!(
-        from_cbor[0].storage.is_some(),
+        from_acc[0].storage.is_some(),
         "the declaration's own schema came through — that is what the store plan resolves from"
     );
     assert!(
-        from_cbor[0].receives.is_empty(),
+        from_acc[0].receives.is_empty(),
         "routes are assembled from the schema's `receives` at registration, not restated here"
     );
 }
@@ -433,8 +432,8 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
     // 2. A name this door does not read: skipping it would let a job run without what it brought.
     let why = refusal(job_with(vec![effector_protocol::Attachment {
         name: "something-else".to_string(),
-        media: "application/cbor".to_string(),
-        bytes: cbor(&decls),
+        media: "application/acc".to_string(),
+        bytes: acc(&decls),
     }]));
     assert!(why.contains("something-else"), "{why}");
 
@@ -442,7 +441,7 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
     let why = refusal(job_with(vec![effector_protocol::Attachment {
         name: "boothset".to_string(),
         media: "application/yaml".to_string(),
-        bytes: cbor(&decls),
+        bytes: acc(&decls),
     }]));
     assert!(why.contains("application/yaml"), "{why}");
 
@@ -451,13 +450,13 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
     let why = refusal(job_with(vec![
         effector_protocol::Attachment {
             name: "boothset".to_string(),
-            media: "application/cbor".to_string(),
-            bytes: cbor(&decls),
+            media: "application/acc".to_string(),
+            bytes: acc(&decls),
         },
         effector_protocol::Attachment {
             name: "boothset".to_string(),
-            media: "application/cbor".to_string(),
-            bytes: cbor(&decls),
+            media: "application/acc".to_string(),
+            bytes: acc(&decls),
         },
     ]));
     assert!(why.contains("twice"), "{why}");
@@ -465,7 +464,7 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
     // 5. Over the cap: the envelope is not a transport for bulk data.
     let why = refusal(job_with(vec![effector_protocol::Attachment {
         name: "boothset".to_string(),
-        media: "application/cbor".to_string(),
+        media: "application/acc".to_string(),
         bytes: vec![0; aura_realm::dispatch::ATTACHMENT_CAP + 1],
     }]));
     assert!(why.contains("exceed"), "{why}");
@@ -473,10 +472,10 @@ fn every_way_the_declarations_can_fail_to_arrive_is_refused_by_name() {
     // 6. Bytes that are not the payload they claim to be.
     let why = refusal(job_with(vec![effector_protocol::Attachment {
         name: "boothset".to_string(),
-        media: "application/cbor".to_string(),
+        media: "application/acc".to_string(),
         bytes: vec![0xff, 0x00],
     }]));
-    assert!(why.contains("CBOR"), "{why}");
+    assert!(why.contains("acc"), "{why}");
 }
 
 // ---------------------------------------------------------------------------
@@ -521,8 +520,8 @@ fn code_decl(
 fn one(decl: aura_booth::persist::PersistedBooth) -> effector_protocol::Job {
     job_with(vec![effector_protocol::Attachment {
         name: "boothset".to_string(),
-        media: "application/cbor".to_string(),
-        bytes: cbor(&[decl]),
+        media: "application/acc".to_string(),
+        bytes: acc(&[decl]),
     }])
 }
 

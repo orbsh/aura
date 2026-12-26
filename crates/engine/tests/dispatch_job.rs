@@ -524,12 +524,12 @@ fn wire_decl(name: &str, language: &str) -> aura_booth::persist::PersistedBooth 
 }
 
 fn boothset(decls: &[aura_booth::persist::PersistedBooth]) -> Value {
-    let mut bytes = Vec::new();
-    ciborium::ser::into_writer(&decls.to_vec(), &mut bytes).expect("the declarations encode");
+    let value = serde_json::to_value(decls.to_vec()).expect("the declarations as a value");
+    let bytes = induction_protocol::encode_acc_value(&value).expect("the declarations encode");
     // An attachment is bytes; JSON has one spelling for them, an array of numbers.
     json!({
         "name": "boothset",
-        "media": "application/cbor",
+        "media": "application/acc",
         "bytes": bytes,
     })
 }

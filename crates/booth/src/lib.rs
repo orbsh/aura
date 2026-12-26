@@ -44,10 +44,11 @@ pub enum Body {
         /// Frame codec for the PROCESS carriers (induction/exec, ADR-0037 §2 —
         /// dual-protocol by declaration). Json = newline-delimited JSON
         /// lines (the stdlib-reachable default every older booth rides);
-        /// Cbor = one self-delimited CBOR document per frame. Embedded
-        /// carriers (steel/python/wasm) carry no channel — inert there.
+        /// Acc = one self-delimited acc value per frame (the `cbor` spelling
+        /// is the retired input alias). Embedded carriers
+        /// (steel/python/wasm) carry no channel — inert there.
         /// The realm maps this onto effector_runtime's codec enum; this
-        /// crate stays effector-free (the same wire VALUES: "json"/"cbor").
+        /// crate stays effector-free (the same wire VALUES: "json"/"acc").
         encoding: Encoding,
     },
     /// Remote effector booth (Phase 3): the body lives on a effector node that
@@ -82,7 +83,8 @@ pub enum Requires {
 /// dual-protocol). The type is the pipe protocol's
 /// (`induction_protocol::Encoding`) — the crate that owns the frame
 /// vocabulary owns its codec declaration, so every host stores the same
-/// serde values ("json"/"cbor") instead of minting a lookalike enum
+/// serde values ("json"/"acc"; `cbor` is the retired input alias) instead of
+/// minting a lookalike enum
 /// (which is how three spellings of one contract happened). Re-exported so
 /// aura's crates keep naming it through this crate; the realm passes it
 /// straight through to the runtime, no mapping.
@@ -281,10 +283,10 @@ impl BoothType {
     }
 
     /// Declare the frame codec of a PROCESS-carrier booth (ADR-0037 §2 —
-    /// dual-protocol): `Cbor` switches the induction/exec channel to
-    /// CBOR documents (self-delimited, no line terminator). A declaration
-    /// error, not a silent downgrade: the nushell fifo shape rejects a
-    /// Cbor spec at spawn (nu has no CBOR codec). Inert for embedded
+    /// dual-protocol): `Acc` switches the induction/exec channel to
+    /// acc values (self-delimited, no line terminator). A declaration
+    /// error, not a silent downgrade: the nushell fifo shape rejects an
+    /// Acc spec at spawn (nu has no acc codec). Inert for embedded
     /// carriers (they carry no channel).
     pub fn encoded(mut self, encoding: Encoding) -> Self {
         match &mut self.body {

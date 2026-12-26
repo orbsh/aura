@@ -253,8 +253,8 @@ pub async fn introspect_schema(
         // Uniform contract: carrier::introspect dispatches per language;
         // every carrier assembles/merges `interface_schema` behind this
         // one call. No language branch in the host. ADR-0037 §2: the
-        // throwaway child spawns in the DECLARED codec (a CBOR-declared
-        // induction booth's schema frame round trip rides CBOR).
+        // throwaway child spawns in the DECLARED codec (an acc-declared
+        // induction booth's schema frame round trip rides acc).
         let encoding = *encoding;
         move || effector_runtime::carrier::introspect_encoded(
             &language,

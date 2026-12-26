@@ -539,6 +539,6 @@ async fn induction_acc_booth_store_emit_roundtrip() {
         .unwrap();
     assert_eq!(
         out["read_back"]["count"], 99,
-        "typed store frames over CBOR landed in the type's store and read back"
+        "typed store frames over acc landed in the type's store and read back"
     );
 }

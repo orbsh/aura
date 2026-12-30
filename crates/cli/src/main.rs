@@ -7,13 +7,18 @@
 use aura_booth::{BoothType, InstanceId, InstanceKey};
 
 const ECHO: &str = r#"
+(define (interface_schema args)
+  (hash "receives" (hash "echo:call" (hash "key" "k" "entry" "execute"))))
 (define (execute args)
   args)
 "#;
 
 const CALLER: &str = r#"
+(define (interface_schema args)
+  (hash "dispatches" (hash "echo:call" (hash "mode" "read"))))
 (define (execute args)
-  (ctx.invoke "{\"type\": \"echo\", \"key\": \"a2\", \"handler\": \"execute\", \"args\": {\"via\": \"ctx.invoke\"}}"))
+  (ctx.dispatch
+    (hash "event" "echo:call" "args" (hash "k" "a2" "via" "ctx.dispatch"))))
 "#;
 
 #[tokio::main]
@@ -63,8 +68,8 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     println!("{}", serde_json::to_string_pretty(&result)?);
 
-    // Chained invoke: echo.a2 invoked BY caller.c1's ctx — exercises ctx.invoke
-    // through the same realm dispatch.
+    // Chained call: echo.a2 called BY caller.c1's ctx.dispatch (ADR-0065 §4) —
+    // an event the caller declared and the echo booth subscribes to.
     engine
         .register(BoothType::script("caller", "steel", CALLER))
         .await?;

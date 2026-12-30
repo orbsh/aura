@@ -17,15 +17,18 @@ use std::time::Duration;
 
 // Steel script booths (4.5a): script source is the only public booth form.
 const ECHO: &str = r#"
+(define (interface_schema args)
+  (hash "receives" (hash "echo:call" (hash "key" "k" "entry" "execute"))))
 (define (execute args) args)
 "#;
 
 const CALLER: &str = r#"
+(define (interface_schema args)
+  (hash "dispatches" (hash "echo:call" (hash "mode" "read"))))
 (define (execute args)
-  (ctx.invoke (string-append
-    "{\"type\": \"echo\", \"key\": \""
-    (hash-ref args "target_key")
-    "\", \"handler\": \"execute\", \"args\": {\"via\": \"ctx.invoke\"}}")))
+  (ctx.dispatch
+    (hash "event" "echo:call"
+          "args" (hash "k" (hash-ref args "target_key") "via" "ctx.dispatch"))))
 "#;
 
 fn echo_type() -> BoothType {
@@ -62,8 +65,8 @@ async fn invoke_routes_through_realm() {
         .expect("engine boot");
     engine.register(echo_type()).await.unwrap();
 
-    // `caller` invokes `echo` via ctx.invoke — the only call surface an
-    // booth sees; target resolution is registry-declared.
+    // `caller` calls `echo:call` via ctx.dispatch (ADR-0065 §4) — an event its
+    // own type declared in `dispatches`; the subscriber declares itself with @on.
     engine
         .register(BoothType::script("caller", "steel", CALLER))
         .await
@@ -80,7 +83,12 @@ async fn invoke_routes_through_realm() {
         )
         .await
         .unwrap();
-    assert_eq!(out, serde_json::json!({"via": "ctx.invoke"}));
+    assert_eq!(
+        out,
+        serde_json::json!([
+            { "booth_type": "echo", "instance_key": "a2", "ok": { "k": "a2", "via": "ctx.dispatch" } }
+        ])
+    );
 }
 
 #[tokio::test]
@@ -145,7 +153,9 @@ async fn state_survives_scale_to_zero() {
         "hot_fields" (list (hash "name" "count" "ty" "U64" "width" 8 "offset" 0 "tag" 0))
         "cold_fields" (list)
         "slots" (hash "primary" 0 "dynamic" 1 "dict_id" 2 "dict_name" 3 "declared_index_base" 16385 "declared_reduce_base" 20481 "junction_base" 12288)))))))
-(define (interface_schema args) (schema))
+(define (interface_schema args)
+  (hash "storage" (hash-ref (schema) "storage")
+        "dispatches" (hash "echo:call" (hash "mode" "read"))))
 (define (execute args)
   (let* ((cur (ctx.store (hash "collection" "counters" "op" "get_document" "key" (hash "id" 1))))
          (n (if (void? cur) 0 (if (hash-contains? cur "count") (hash-ref cur "count") 0)))
@@ -406,13 +416,16 @@ async fn steel_script_ctx_bridge() {
         "hot_fields" (list (hash "name" "count" "ty" "U64" "width" 8 "offset" 0 "tag" 0))
         "cold_fields" (list)
         "slots" (hash "primary" 0 "dynamic" 1 "dict_id" 2 "dict_name" 3 "declared_index_base" 16385 "declared_reduce_base" 20481 "junction_base" 12288)))))))
-(define (interface_schema args) (schema))
+(define (interface_schema args)
+  (hash "storage" (hash-ref (schema) "storage")
+        "dispatches" (hash "echo:call" (hash "mode" "read"))))
 (define (execute args)
   (let* ((cur (ctx.store (hash "collection" "counters" "op" "get_document" "key" (hash "id" 1))))
-         (echoed (ctx.invoke "{\"type\": \"echo\", \"key\": \"ttl2\", \"handler\": \"execute\", \"args\": {\"hello\": true}}")))
+         (entries (ctx.dispatch (hash "event" "echo:call" "args" (hash "k" "ttl2" "hello" #t))))
+         (echoed (hash-ref (hash-ref (car entries) "ok") "hello")))
     (ctx.store (hash "collection" "counters" "op" "put_document"
                           "key" (hash "id" 1) "doc" (hash "count" 1)))
-    (hash "present" (if (void? cur) #f #t) "visits" (if (void? cur) 1 (+ 1 (hash-ref cur "count"))) "echo" (hash-ref echoed "hello"))))
+    (hash "present" (if (void? cur) #f #t) "visits" (if (void? cur) 1 (+ 1 (hash-ref cur "count"))) "echo" echoed)))
 "#,
         ))
         .await
@@ -461,13 +474,15 @@ def interface_schema(args):
         "cold_fields": [],
         "slots": {"primary": 0, "dynamic": 1, "dict_id": 2, "dict_name": 3,
                   "declared_index_base": 16385, "declared_reduce_base": 20481,
-                  "junction_base": 12288}}}}}}
+                  "junction_base": 12288}}}}},
+            "dispatches": {"echo:call": {"mode": "read"}}}
 
 def execute(args):
     cur = ctx.store(json.dumps({"collection": "counters", "op": "get_document", "key": {"id": 1}}))
     ctx.store(json.dumps({"collection": "counters", "op": "put_document",
                                "key": {"id": 1}, "doc": {"count": 1}}))
-    echo = ctx.invoke(json.dumps({"type": "echo", "key": "ttl3", "handler": "execute", "args": {"ok": 7}}))
+    entries = ctx.dispatch(json.dumps({"event": "echo:call", "args": {"k": "ttl3", "ok": 7}}))
+    echo = entries[0]["ok"]
     stored = 1 if cur is None else (cur.get("count") or 1)
     return {"stored": stored, "echo": echo["ok"]}
 "#,

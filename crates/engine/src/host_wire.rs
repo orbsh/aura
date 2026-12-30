@@ -174,6 +174,26 @@ pub async fn resolve_host_call(
             // exists only where the consumer's language is serde_json). This is that edge.
             outcome.to_json().map_err(|e| format!("ctx.submit: {e:#}"))
         }
+        // ctx.dispatch / ctx.dispatch_async over the wire (ADR-0065 §4): the round runs in
+        // this realm, acting for the ROUTED instance (the remote carrier cannot resolve
+        // routes itself). The wait face answers the entry list; the async face mints a
+        // pending call whose completion lands as a new job on this instance at `reply`.
+        HostOp::Dispatch { event, args } => {
+            let args = args.to_json().map_err(|e| format!("ctx.dispatch: {e}"))?;
+            let entries = aura_realm::Realm::dispatch_round(realm, instance, event, args)
+                .await
+                .map_err(|e| format!("ctx.dispatch: {e}"))?;
+            Ok(serde_json::Value::Array(entries))
+        }
+        HostOp::DispatchAsync { event, args } => {
+            let args = args
+                .to_json()
+                .map_err(|e| format!("ctx.dispatch_async: {e}"))?;
+            let call_id = aura_realm::Realm::dispatch_round_async(realm, instance, event, args)
+                .await
+                .map_err(|e| format!("ctx.dispatch_async: {e}"))?;
+            Ok(serde_json::Value::String(call_id))
+        }
         // ADR-0016 §3b over the wire: the remote booth asks the control plane's wheel
         // for a wake. `at_ms` is a DELAY from now (the caller computes it, as on the
         // script face); `durable` picks the tier — a row in ns 27 outlives eviction

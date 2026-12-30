@@ -20,6 +20,7 @@ pub mod call_slot;
 pub mod ctx;
 pub mod dispatch;
 pub mod event;
+pub mod event_dispatch;
 pub mod events;
 pub mod frame_path;
 pub mod instance;
@@ -85,6 +86,9 @@ pub struct Realm {
     /// Idle TTL: an instance with no job for this long is evicted
     /// (scale-to-zero). State survives via the store; hooks run around it.
     pub idle_ttl: Duration,
+    /// Dispatch-round deadline (ADR-0065 §4): every `ctx.dispatch` / `ctx.dispatch_async` round
+    /// expires at this bound, unanswered entries become `Err` entries. Realm-wide (30s default).
+    pub dispatch_timeout: Duration,
     /// The cursor retention promise (ADR-0039 §2): a cursor row that has
     /// not advanced for this long leaves the watermark denominator — its
     /// backlog is forfeit. Deliberately NOT bound to `idle_ttl`: that is a
@@ -141,6 +145,9 @@ pub struct Realm {
     /// carry a deadline (expiry → failure value); cold calls carry their
     /// executor for re-entry routing.
     pending_calls: HashMap<CallId, PendingEntry>,
+    /// Pending async dispatch rounds (ADR-0065 §4): call id -> caller, reply entry, deadline.
+    /// Public so tests and diagnostics can observe the table; completion removes the entry.
+    pub pending_dispatches: HashMap<String, event_dispatch::PendingDispatch>,
     call_seq: u64,
     /// Storage plans per booth type (ADR-0026): ns + parsed collections,
     /// resolved once from the type registry + the persisted interface_schema

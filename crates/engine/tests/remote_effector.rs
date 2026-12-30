@@ -21,10 +21,13 @@ async fn remote_effector_roundtrip() {
     // verify + mismatch + cache matrix is locked effector-side in
     // remote.rs::code_ref_fetch_verify_cache_and_mismatch_rejection).
     const SRC: &str = r#"
+(define (interface_schema args)
+  (hash "dispatches" (hash "echo:call" (hash "mode" "read"))))
 (define (double args)
-  (let* ((echoed (ctx.invoke (hash "type" "echo" "key" "e1" "handler" "execute" "args" (hash "x" 1)))))
+  (let* ((entries (ctx.dispatch (hash "event" "echo:call" "args" (hash "k" "e1" "x" 1))))
+         (echoed (hash-ref (hash-ref (car entries) "ok") "x")))
     (hash "doubled" (* 2 (hash-ref args "n"))
-          "echo" (hash-ref echoed "x"))))
+          "echo" echoed)))
 "#;
     let http_port = serve_code_source(SRC);
     let engine = Engine::start(&aura_config::EngineConfig {
@@ -64,17 +67,24 @@ async fn remote_effector_roundtrip() {
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
             emits: Vec::new(),
-            dispatches: Vec::new(),
+            dispatches: vec![aura_booth::DispatchDecl {
+                event: "echo:call".into(),
+                mode: aura_booth::DispatchMode::Read,
+                required: false,
+                reply: None,
+            }],
         })
         .await
         .unwrap();
 
-    // Local target for ctx.invoke from the effector script.
+    // Local subscriber for the remote script's ctx.dispatch (ADR-0065 §4).
     engine
         .register(BoothType::script(
             "echo",
             "steel",
-            r#"(define (execute args) args)"#,
+            r#"(define (interface_schema args)
+  (hash "receives" (hash "echo:call" (hash "key" "k" "entry" "execute"))))
+(define (execute args) args)"#,
         ))
         .await
         .unwrap();
@@ -107,7 +117,7 @@ async fn remote_effector_roundtrip() {
     assert_eq!(
         out,
         serde_json::json!({"doubled": 8, "echo": 1}),
-        "ctx invoke resolved over the wire"
+        "ctx.dispatch resolved over the wire"
     );
 
     // A remote execution node holds NO state. The ctx bridge over the
@@ -242,7 +252,12 @@ async fn remote_code_travels_as_reference() {
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
             emits: Vec::new(),
-            dispatches: Vec::new(),
+            dispatches: vec![aura_booth::DispatchDecl {
+                event: "echo:call".into(),
+                mode: aura_booth::DispatchMode::Read,
+                required: false,
+                reply: None,
+            }],
         })
         .await
         .unwrap();
@@ -326,7 +341,12 @@ def tokens(args):
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
             emits: Vec::new(),
-            dispatches: Vec::new(),
+            dispatches: vec![aura_booth::DispatchDecl {
+                event: "echo:call".into(),
+                mode: aura_booth::DispatchMode::Read,
+                required: false,
+                reply: None,
+            }],
         })
         .await
         .unwrap();
@@ -449,7 +469,12 @@ def consume(args):
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
             emits: Vec::new(),
-            dispatches: Vec::new(),
+            dispatches: vec![aura_booth::DispatchDecl {
+                event: "echo:call".into(),
+                mode: aura_booth::DispatchMode::Read,
+                required: false,
+                reply: None,
+            }],
         })
         .await
         .unwrap();
@@ -550,7 +575,12 @@ async fn a_remote_booth_dispatches_a_job_through_the_door() {
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
             emits: Vec::new(),
-            dispatches: Vec::new(),
+            dispatches: vec![aura_booth::DispatchDecl {
+                event: "echo:call".into(),
+                mode: aura_booth::DispatchMode::Read,
+                required: false,
+                reply: None,
+            }],
         })
         .await
         .unwrap();

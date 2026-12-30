@@ -632,6 +632,9 @@ pub struct Ctx {
     /// The persisted interface_schema copy (uploaded version, 4.5b
     /// lifecycle). `None` = the type declared none.
     interface_schema: Option<Value>,
+    /// Event-addressed call faces (ADR-0065 §4): `ctx.dispatch` / `ctx.dispatch_async`.
+    /// `None` only on the introspection ctx.
+    event_dispatch: Option<event_dispatch_handle::EventDispatchHandle>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -724,6 +727,18 @@ pub mod iterate_handle {
     use super::*;
     pub type IterateHandle = Arc<
         dyn Fn(IterateOp) -> futures_boxed::BoxFuture<'static, anyhow::Result<Value>> + Send + Sync,
+    >;
+}
+
+pub mod event_dispatch_handle {
+    use super::*;
+    /// The event-addressed call faces (ADR-0065 §4): `ctx.dispatch` (wait) and
+    /// `ctx.dispatch_async` (completion job). `wait = true` runs the round inline and answers
+    /// the entry list; `wait = false` mints a pending call and answers the realm call id.
+    pub type EventDispatchHandle = Arc<
+        dyn Fn(bool, String, Value) -> futures_boxed::BoxFuture<'static, anyhow::Result<Value>>
+            + Send
+            + Sync,
     >;
 }
 
@@ -977,6 +992,7 @@ impl Ctx {
             store_emit: None,
             resource: None,
             interface_schema: None,
+            event_dispatch: None,
         }
     }
 
@@ -991,6 +1007,20 @@ impl Ctx {
     pub fn with_emit(mut self, handle: emit_handle::EmitHandle) -> Self {
         self.emit = Some(handle);
         self
+    }
+
+    /// Inject the event-addressed call faces (realm-side assembly; same Weak-realm
+    /// discipline as emit/iterate).
+    pub fn with_event_dispatch(
+        mut self,
+        handle: event_dispatch_handle::EventDispatchHandle,
+    ) -> Self {
+        self.event_dispatch = Some(handle);
+        self
+    }
+
+    pub fn event_dispatch_handle(&self) -> Option<&event_dispatch_handle::EventDispatchHandle> {
+        self.event_dispatch.as_ref()
     }
 
     /// Inject the type-scoped storage executor (realm-side assembly;

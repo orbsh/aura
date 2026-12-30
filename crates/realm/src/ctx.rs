@@ -109,6 +109,26 @@ impl Realm {
                 Realm::emit(&realm, Some(&emitter), &event, data).await
             })
         }));
+        // ctx.dispatch / ctx.dispatch_async (ADR-0065 §4): the event-addressed call faces,
+        // same Weak-realm discipline as emit/iterate; the caller instance is captured by
+        // value so the round acts for THIS activation's type and key.
+        let events_realm = Arc::downgrade(&self_arc);
+        let events_caller = id.clone();
+        ctx = ctx.with_event_dispatch(Arc::new(move |wait: bool, event: String, args| {
+            let realm = events_realm.clone();
+            let caller = events_caller.clone();
+            Box::pin(async move {
+                let realm = std::sync::Weak::upgrade(&realm)
+                    .ok_or_else(|| anyhow::anyhow!("realm dropped: dispatch after engine shutdown"))?;
+                if wait {
+                    let entries = Realm::dispatch_round(&realm, &caller, &event, args).await?;
+                    Ok(serde_json::json!(entries))
+                } else {
+                    let call_id = Realm::dispatch_round_async(&realm, &caller, &event, args).await?;
+                    Ok(serde_json::Value::String(call_id))
+                }
+            })
+        }));
         // Type-scoped storage executor (ADR-0026 §3): the handle resolves
         // the type's plan through the realm (Weak, same retain-cycle
         // discipline) and executes the op against the type's own ns. The
@@ -278,37 +298,45 @@ impl Realm {
                 }) as HostFn,
             );
         }
-        let invoke_handle = handle.clone();
-        fns.insert(
-            "invoke".into(),
-            Arc::new(move |arg: serde_json::Value| {
-                let handle = &invoke_handle;
-                // arg: { "type": ..., "key": ..., "args": ... }. Blocks the
-                // script thread on the unified call model (Phase 3.5) — the
-                // script itself runs in spawn_blocking, so this is bounded
-                // by the call's own tier/timeout semantics.
-                let obj = arg
-                    .as_object()
-                    .ok_or_else(|| anyhow::anyhow!("ctx.invoke expects an object"))?;
-                let ty = obj
-                    .get("type")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| anyhow::anyhow!("ctx.invoke: missing `type`"))?;
-                let key = obj
-                    .get("key")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| anyhow::anyhow!("ctx.invoke: missing `key`"))?;
-                let handler = obj.get("handler").and_then(|v| v.as_str()).ok_or_else(|| {
-                    anyhow::anyhow!("ctx.invoke: missing `handler` (the function to call)")
-                })?;
-                let args = obj.get("args").cloned().unwrap_or(serde_json::Value::Null);
-                let target = InstanceId {
-                    booth_type: ty.to_string(),
-                    key: aura_booth::InstanceKey::parse(key),
-                };
-                handle.block_on(dispatch(target, handler, args))
-            }) as HostFn,
-        );
+        // ctx.dispatch / ctx.dispatch_async (ADR-0065 §4): the event-addressed call faces.
+        // The booth-addressed ctx.invoke ({type, key, handler}) retired with the ruling.
+        if let Some(dispatch_events) = ctx.event_dispatch_handle().cloned() {
+            let dispatch_events_sync = dispatch_events.clone();
+            let h = handle.clone();
+            fns.insert(
+                "dispatch".into(),
+                Arc::new(move |arg: serde_json::Value| {
+                    let obj = arg.as_object().ok_or_else(|| {
+                        anyhow::anyhow!("ctx.dispatch expects an object {{event, args}}")
+                    })?;
+                    let event = obj
+                        .get("event")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| anyhow::anyhow!("ctx.dispatch: missing `event`"))?
+                        .to_string();
+                    let args = obj.get("args").cloned().unwrap_or(serde_json::Value::Null);
+                    let dispatch_events = dispatch_events_sync.clone();
+                    h.block_on(dispatch_events(true, event, args))
+                }) as HostFn,
+            );
+            let h = handle.clone();
+            fns.insert(
+                "dispatch_async".into(),
+                Arc::new(move |arg: serde_json::Value| {
+                    let obj = arg.as_object().ok_or_else(|| {
+                        anyhow::anyhow!("ctx.dispatch_async expects an object {{event, args}}")
+                    })?;
+                    let event = obj
+                        .get("event")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| anyhow::anyhow!("ctx.dispatch_async: missing `event`"))?
+                        .to_string();
+                    let args = obj.get("args").cloned().unwrap_or(serde_json::Value::Null);
+                    let dispatch_events = dispatch_events.clone();
+                    h.block_on(dispatch_events(false, event, args))
+                }) as HostFn,
+            );
+        }
         // ctx.emit (ADR-0043 §2 — the 0011 half-bridge, landed): the
         // script host fn rides the Ctx's own emit handle (Weak realm +
         // type-name emitter captured at ctx_for — publishing is

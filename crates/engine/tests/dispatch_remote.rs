@@ -1,6 +1,6 @@
 //! A job's op against a mount that lives on a NODE, not in this process.
 //!
-//! The two paths a booth's `ctx.dispatch` can take are the same op list, and the venue smoke is
+//! The two paths a booth's `ctx.submit` can take are the same op list, and the venue smoke is
 //! the only place they have been compared — where the job path stopped on a call the node never
 //! answered. What this file pins is the part of that outage aura owns: a job's realm is minted
 //! fresh, seeded with the declarations the CALLING realm already has, and an op that names a

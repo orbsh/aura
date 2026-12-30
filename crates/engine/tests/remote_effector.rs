@@ -490,7 +490,7 @@ def consume(args):
 }
 
 
-/// `ctx.dispatch` over the wire (effector `HostOp::Dispatch`, aura ADR-0056): the
+/// `ctx.submit` over the wire (effector `HostOp::Submit`, aura ADR-0056 as amended by ADR-0065 §5): the
 /// program on the node assembles the envelope, the control plane's door fills the
 /// submitting booth, runs the job in a temporary realm, and the outcome is the
 /// host call's answer.
@@ -501,7 +501,7 @@ def consume(args):
 async fn a_remote_booth_dispatches_a_job_through_the_door() {
     const SRC: &str = r#"
 (define (go args)
-  (ctx.dispatch
+  (ctx.submit
     (hash "id" "wire-job"
           "ops" (list (hash "call" (hash "call_id" "c1"
                                         "executor" "echo/"

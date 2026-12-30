@@ -131,7 +131,7 @@ pub async fn resolve_host_call(
                 .map(|_| serde_json::Value::Null)
                 .map_err(|e| e.to_string())
         }
-        // `ctx.dispatch` over the wire (ADR-0056): the same door the in-process arm
+        // `ctx.submit` over the wire (ADR-0056 as amended by ADR-0065 §5): the same door the in-process arm
         // reaches, with the same two rules, restated here because this side is where
         // a remote booth's claim could otherwise be taken at face value.
         //
@@ -141,7 +141,7 @@ pub async fn resolve_host_call(
         // it goes to a blocking thread: calling it here would block a runtime worker
         // for the job's whole duration. A realm minted for a job carries no door, and
         // the refusal is the same string the in-process face gives.
-        HostOp::Dispatch { job } => {
+        HostOp::Submit { job } => {
             let door = {
                 let realm = realm.lock().await;
                 realm.door.clone()
@@ -151,10 +151,10 @@ pub async fn resolve_host_call(
             })?;
             let mut obj = job
                 .to_json()
-                .map_err(|e| format!("ctx.dispatch: {e}"))?
+                .map_err(|e| format!("ctx.submit: {e}"))?
                 .as_object()
                 .cloned()
-                .ok_or_else(|| "ctx.dispatch expects a job object".to_string())?;
+                .ok_or_else(|| "ctx.submit expects a job object".to_string())?;
             obj.insert(
                 "booth".into(),
                 serde_json::Value::String(format!(
@@ -165,14 +165,14 @@ pub async fn resolve_host_call(
             );
             let job: effector_protocol::Job =
                 serde_json::from_value(serde_json::Value::Object(obj))
-                    .map_err(|e| format!("ctx.dispatch: {e}"))?;
+                    .map_err(|e| format!("ctx.submit: {e}"))?;
             let joined = tokio::task::spawn_blocking(move || door.run(&job))
                 .await
-                .map_err(|e| format!("ctx.dispatch: the door's thread is gone: {e}"))?;
-            let outcome = joined.map_err(|e| format!("ctx.dispatch: {e:#}"))?;
+                .map_err(|e| format!("ctx.submit: the door's thread is gone: {e}"))?;
+            let outcome = joined.map_err(|e| format!("ctx.submit: {e:#}"))?;
             // The wire face's answer is JSON, and so is the door's outcome (ADR-0009: a Value
             // exists only where the consumer's language is serde_json). This is that edge.
-            outcome.to_json().map_err(|e| format!("ctx.dispatch: {e:#}"))
+            outcome.to_json().map_err(|e| format!("ctx.submit: {e:#}"))
         }
         // ADR-0016 §3b over the wire: the remote booth asks the control plane's wheel
         // for a wake. `at_ms` is a DELAY from now (the caller computes it, as on the

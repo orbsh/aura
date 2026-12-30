@@ -32,7 +32,7 @@ const ECHO: &str = r#"
 /// already covers op by op. `bytes` is the JSON text `[]`: one attachment, no types.
 const KNOCK: &str = r#"
 (define (execute args)
-  (ctx.dispatch
+  (ctx.submit
     (hash "id" "job-from-a-booth"
           "ops" (list)
           "attachments" (list (hash "name" "boothset"
@@ -100,7 +100,7 @@ async fn a_booth_hands_the_realm_a_job_and_hears_what_came_of_it() {
 /// that mount's definition back to the host that owns it.
 const KNOCK_TYPED: &str = r#"
 (define (execute args)
-  (ctx.dispatch
+  (ctx.submit
     (hash "id" "job-seeded"
           "ops" (list (hash "call" (hash "call_id" "c1"
                                          "executor" "echo/seed"

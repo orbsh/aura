@@ -800,7 +800,7 @@ async fn fetch_code(name: &str, code: aura_booth::persist::CodeAddress) -> Resul
 }
 
 /// The bridge side of the job door (ADR-0056): the handle a booth's
-/// `ctx.dispatch` holds.
+/// `ctx.submit` holds.
 ///
 /// It holds a WEAK set reference on purpose: a realm lives inside the set it
 /// came from, so a strong handle here would be a cycle and no realm would ever

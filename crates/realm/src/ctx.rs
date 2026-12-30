@@ -238,7 +238,7 @@ impl Realm {
                 }) as HostFn,
             );
         }
-        // ctx.dispatch (ADR-0056): a booth hands the realm a job and is told
+        // ctx.submit (ADR-0056 as amended by ADR-0065 §5): a booth hands the realm a job and is told
         // what happened. The argument is the envelope itself; the answer is the
         // outcome. The bridge is synchronous, so this parks the caller's
         // blocking thread for the job's duration — the same shape `invoke` has.
@@ -246,15 +246,15 @@ impl Realm {
             let door = door.cloned();
             let me = ctx.self_id.clone();
             fns.insert(
-                "dispatch".into(),
+                "submit".into(),
                 Arc::new(move |arg: serde_json::Value| {
                     let door = door.as_ref().ok_or_else(|| {
                         anyhow::anyhow!(
-                            "this realm was minted for a job and cannot dispatch"
+                            "this realm was minted for a job and cannot submit"
                         )
                     })?;
                     let mut job = arg.as_object().cloned().ok_or_else(|| {
-                        anyhow::anyhow!("ctx.dispatch expects a job object")
+                        anyhow::anyhow!("ctx.submit expects a job object")
                     })?;
                     // The submitting booth is the DOOR's to fill (ADR-0056 §1): a
                     // caller does not name whose state the results become.
@@ -268,10 +268,10 @@ impl Realm {
                     );
                     let job: effector_protocol::Job =
                         serde_json::from_value(serde_json::Value::Object(job))
-                            .map_err(|e| anyhow::anyhow!("ctx.dispatch: {e}"))?;
+                            .map_err(|e| anyhow::anyhow!("ctx.submit: {e}"))?;
                     let outcome = door
                         .run(&job)
-                        .map_err(|e| anyhow::anyhow!("ctx.dispatch: {e:#}"))?;
+                        .map_err(|e| anyhow::anyhow!("ctx.submit: {e:#}"))?;
                     // The host fn's face is JSON (ADR-0009: a Value exists only where the
                     // consumer's language is serde_json). This is that edge, named.
                     outcome.to_json()

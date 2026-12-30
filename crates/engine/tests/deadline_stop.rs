@@ -94,6 +94,8 @@ async fn a_deadline_tells_the_node_to_stop() {
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();

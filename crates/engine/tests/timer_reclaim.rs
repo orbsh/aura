@@ -26,6 +26,8 @@ fn booth(name: &str, idle_ttl: Duration, max_exec: Option<Duration>) -> BoothTyp
         hooks: BTreeMap::new(),
         receives: Vec::new(),
         concurrency: aura_booth::Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 
@@ -43,6 +45,8 @@ fn sleeper(name: &str, idle_ttl: Duration, max_exec: Option<Duration>, secs: u64
         hooks: BTreeMap::new(),
         receives: Vec::new(),
         concurrency: aura_booth::Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 

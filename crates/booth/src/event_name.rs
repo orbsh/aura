@@ -220,3 +220,45 @@ mod tests {
         );
     }
 }
+
+/// Can ONE concrete event name match BOTH patterns? (An exact name is a pattern with no
+/// wildcards.) Used by the static `read` / `required` checks of ADR-0065 §4: a dispatch point
+/// and a subscription overlap when some name they admit is shared.
+pub fn overlap(a: &str, b: &str) -> bool {
+    let (Ok(pa), Ok(pb)) = (pattern_segments(a), pattern_segments(b)) else {
+        return false;
+    };
+    let mut memo = std::collections::HashMap::new();
+    overlap_at(&pa, &pb, 0, 0, &mut memo)
+}
+
+fn overlap_at(
+    a: &[Segment],
+    b: &[Segment],
+    i: usize,
+    j: usize,
+    memo: &mut std::collections::HashMap<(usize, usize), bool>,
+) -> bool {
+    if let Some(&v) = memo.get(&(i, j)) {
+        return v;
+    }
+    let res = if i == a.len() || j == b.len() {
+        a[i..].iter().all(|s| matches!(s, Segment::Many))
+            && b[j..].iter().all(|s| matches!(s, Segment::Many))
+    } else {
+        match (&a[i], &b[j]) {
+            (Segment::Many, _) => {
+                overlap_at(a, b, i + 1, j, memo) || overlap_at(a, b, i, j + 1, memo)
+            }
+            (_, Segment::Many) => {
+                overlap_at(a, b, i, j + 1, memo) || overlap_at(a, b, i + 1, j, memo)
+            }
+            (Segment::Literal(x), Segment::Literal(y)) => {
+                x == y && overlap_at(a, b, i + 1, j + 1, memo)
+            }
+            _ => overlap_at(a, b, i + 1, j + 1, memo),
+        }
+    };
+    memo.insert((i, j), res);
+    res
+}

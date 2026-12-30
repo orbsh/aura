@@ -85,6 +85,24 @@ impl Realm {
         // the queue dictionary and the frame carry, so `a:b` and `a/b` are one event throughout.
         let event = aura_booth::event_name::canonical(event);
         let event = event.as_str();
+        // ADR-0065 §2: a booth publishes only what its type declared in `emits`; an undeclared
+        // name does not route, and the attempt lands in the dead ring. Host-side emission (no
+        // emitter — Engine::emit_in, job frames, timers) is the venue speaking, outside the
+        // declaration.
+        if let Some(name) = emitter {
+            let mut realm = self_arc.lock().await;
+            match realm.types.get(name).map(|t| t.declares_emit_of(event)) {
+                Some(false) => {
+                    realm
+                        .dead_events
+                        .push(event, data.to_json_display(), DeadReason::UndeclaredEmit);
+                    anyhow::bail!(
+                        "event `{event}` is not declared in the emits surface of booth `{name}`"
+                    );
+                }
+                _ => {}
+            }
+        }
         let ephemeral = self_arc.lock().await.is_ephemeral();
         let local = Self::emit_local(self_arc, emitter, event, &data).await;
 

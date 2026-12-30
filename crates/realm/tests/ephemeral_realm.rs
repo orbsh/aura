@@ -35,6 +35,8 @@ fn echo(name: &str) -> BoothType {
         hooks: BTreeMap::new(),
         receives: Vec::new(),
         concurrency: aura_booth::Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 

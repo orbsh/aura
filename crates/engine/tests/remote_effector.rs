@@ -63,6 +63,8 @@ async fn remote_effector_roundtrip() {
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();
@@ -239,6 +241,8 @@ async fn remote_code_travels_as_reference() {
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();
@@ -321,6 +325,8 @@ def tokens(args):
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();
@@ -442,6 +448,8 @@ def consume(args):
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();
@@ -541,6 +549,8 @@ async fn a_remote_booth_dispatches_a_job_through_the_door() {
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();

@@ -36,8 +36,11 @@ fn counting(name: &str, event: &str, delivery: Delivery, hits: Arc<AtomicUsize>)
             wildcard: false,
             auth: false,
             delivery,
+            priority: 0,
         }],
         concurrency: aura_booth::Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 

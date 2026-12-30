@@ -146,6 +146,11 @@ impl Realm {
             if decl.delivery == aura_booth::Delivery::Transient {
                 self.router.transient(&decl.event, &booth.name);
             }
+            // ADR-0065 §3: priority orders subscribers sharing one pattern node.
+            if decl.priority != 0 {
+                self.router
+                    .set_priority(&decl.event, &booth.name, decl.priority);
+            }
             // Written for both kinds of realm, into this realm's own store — a
             // temporary realm's route rows die with it, exactly as its type
             // dictionary does (ADR-0050 §6: one rule, two engines).
@@ -183,7 +188,7 @@ impl Realm {
     /// absence, never a panic).
     pub fn register_definition(
         &mut self,
-        booth: BoothType,
+        mut booth: BoothType,
         schema: Option<serde_json::Value>,
     ) -> anyhow::Result<()> {
         // ADR-0016 §3, the DECLARATIVE half: `lifecycle.cron` becomes durable
@@ -219,7 +224,39 @@ impl Realm {
             }
             None => Vec::new(),
         };
+        // ADR-0065 §1: the declared event surface rides the schema into the type, for every
+        // registration path (the engine's introspection merge is the same idempotent parse).
+        if let Some(schema) = &schema {
+            aura_booth::apply_event_surface(&mut booth, schema)?;
+        }
         let type_name = booth.name.clone();
+        // ADR-0065 §4: the transition is validated on the registry state it produces, and a
+        // refused transition leaves the previous state — snapshot the type first (routes and
+        // type map are rebuilt from the snapshot on refusal).
+        let prev_type = self.types.get(&type_name).cloned();
+        let prev_schema = self.persisted_schemas.get(&type_name).cloned().flatten();
+        self.register_type_with(booth.clone(), schema.clone());
+        if !self.deferred_surface_validation {
+            if let Err(e) = self.validate_event_surface() {
+                match prev_type {
+                    Some(prev) => {
+                        // Restore the previous declaration (its own receives re-assemble its routes).
+                        self.register_type_with(prev, prev_schema);
+                    }
+                    None => {
+                        // The type did not exist before: drop everything this transition wrote.
+                        self.types.remove(&type_name);
+                        self.router.drop_booth(&type_name);
+                        if let Err(drop_e) = mq::routes_drop_booth(&self.mq, &type_name) {
+                            eprintln!("route drop failed for {type_name}: {drop_e}");
+                        }
+                        self.store_plans.remove(&type_name);
+                        self.persisted_schemas.remove(&type_name);
+                    }
+                }
+                return Err(e);
+            }
+        }
         // A Rust body has no definition to persist (`from_type` answers None):
         // it is a compile-time construct, in either kind of realm.
         if let Some(mut def) = aura_booth::persist::PersistedBooth::from_type(&booth) {
@@ -237,7 +274,6 @@ impl Realm {
         {
             crate::meta::put_blob(&self.mq, crate::meta::code_hash(source), source.as_bytes())?;
         }
-        self.register_type_with(booth, schema);
         // The type is registered BEFORE any wake is armed: a timer that fired
         // against an unknown type would be a delivery the realm cannot answer.
         for decl in declared_cron {
@@ -254,6 +290,42 @@ impl Realm {
                 decl.tag,
                 decl.every,
             );
+        }
+        Ok(())
+    }
+
+    /// ADR-0065 §4: the static event surface, read on the registry state AFTER a transition.
+    ///
+    /// - a `read` dispatch point has at most one subscriber (an exclusive implementation);
+    /// - a `required` dispatch point has at least one.
+    ///
+    /// Subscribers are the routes whose pattern overlaps the point's pattern (some event name
+    /// both admit). A transition whose result violates either rule is refused by its caller
+    /// naming the point; boot validates once after the persisted batch.
+    pub fn validate_event_surface(&self) -> anyhow::Result<()> {
+        let routes = self.router.all_routes();
+        for (name, booth) in &self.types {
+            for decl in &booth.dispatches {
+                let subs: Vec<&crate::event::Route> = routes
+                    .iter()
+                    .filter(|r| aura_booth::event_name::overlap(&r.event, &decl.event))
+                    .collect();
+                if decl.mode == aura_booth::DispatchMode::Read && subs.len() > 1 {
+                    anyhow::bail!(
+                        "dispatch point `{}` of booth `{name}` is mode `read`: at most one \
+                         subscriber, but `{}` and `{}` both subscribe",
+                        decl.event,
+                        subs[0].booth_type,
+                        subs[1].booth_type,
+                    );
+                }
+                if decl.required && subs.is_empty() {
+                    anyhow::bail!(
+                        "required dispatch point `{}` of booth `{name}` has no subscriber",
+                        decl.event,
+                    );
+                }
+            }
         }
         Ok(())
     }

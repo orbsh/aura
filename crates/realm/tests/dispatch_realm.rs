@@ -47,7 +47,9 @@ fn storage_schema() -> Value {
             "slots": { "primary": 0, "dynamic": 1, "field_vocab_id": 2,
                        "field_vocab_name": 3, "declared_index_base": 16385,
                        "declared_reduce_base": 20481, "junction_base": 12288 }
-        } } } }
+        } } } },
+        // ADR-0065 §2: the writer publishes this name; the declaration is the key.
+        "emits": ["job:test"]
     })
 }
 

@@ -43,6 +43,9 @@ pub struct Route {
     /// reads it per target — a durable route writes the queue row, a
     /// transient one hands the job straight to the instance.
     pub delivery: Delivery,
+    /// Order among subscribers sharing THIS pattern node (ADR-0065 §3): specificity
+    /// precedes it, equal priority keeps declaration order. Sorted once at registration.
+    pub priority: u32,
 }
 
 /// One node of the segment trie: children by literal segment, by `*`, by `**`, and the routes
@@ -107,6 +110,7 @@ impl EventRouter {
                 entry: None,
                 auth: false,
                 delivery: Delivery::Durable,
+                priority: 0,
             },
         );
     }
@@ -135,6 +139,7 @@ impl EventRouter {
                 entry: Some(entry.into()),
                 auth: false,
                 delivery: Delivery::Durable,
+                priority: 0,
             },
         );
     }
@@ -163,6 +168,7 @@ impl EventRouter {
                 entry: None,
                 auth: false,
                 delivery: Delivery::Durable,
+                priority: 0,
             },
         );
     }
@@ -199,6 +205,7 @@ impl EventRouter {
                 entry,
                 auth: false,
                 delivery,
+                priority: 0,
             },
         );
     }
@@ -221,6 +228,17 @@ impl EventRouter {
             for route in node.routes.iter_mut().filter(|r| r.booth_type == booth_type) {
                 route.delivery = Delivery::Transient;
             }
+        }
+    }
+
+    /// Set the declaration's `priority` on the routes its booth bound at this node, then re-sort
+    /// the node's route list (ADR-0065 §3: priority ascending, equal keeps declaration order).
+    pub fn set_priority(&mut self, event: &str, booth_type: &str, priority: u32) {
+        if let Some(node) = self.node_for(event) {
+            for route in node.routes.iter_mut().filter(|r| r.booth_type == booth_type) {
+                route.priority = priority;
+            }
+            node.routes.sort_by_key(|r| r.priority);
         }
     }
 
@@ -261,6 +279,26 @@ impl EventRouter {
         }
         let mut out = Vec::new();
         collect(&self.root, booth_type, &mut out);
+        out
+    }
+
+    /// Every route in the table (all nodes, all patterns) — the static event-surface checks
+    /// read this (ADR-0065 §4). Not a hot path.
+    pub fn all_routes(&self) -> Vec<Route> {
+        fn collect(node: &Node, out: &mut Vec<Route>) {
+            out.extend(node.routes.iter().cloned());
+            for child in node.literals.values() {
+                collect(child, out);
+            }
+            if let Some(child) = node.any.as_deref() {
+                collect(child, out);
+            }
+            if let Some(child) = node.many.as_deref() {
+                collect(child, out);
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.root, &mut out);
         out
     }
 
@@ -374,6 +412,9 @@ pub enum DeadReason {
     /// A TRANSIENT delivery was shed (ADR-0058 §1): the instance's queue was full, and a fact
     /// whose only meaning is now has no backlog to wait in. At-most-once, made observable.
     Shed,
+    /// ADR-0065 §2: the emitting booth's type did not declare this event in `emits`. Refused —
+    /// no route, no row, no delivery; recorded so the refusal is observable.
+    UndeclaredEmit,
 }
 
 impl std::fmt::Display for DeadReason {
@@ -386,6 +427,7 @@ impl std::fmt::Display for DeadReason {
             DeadReason::AppendFailed => "append-failed",
             DeadReason::DeliveryFailed => "delivery-failed",
             DeadReason::Shed => "shed",
+            DeadReason::UndeclaredEmit => "undeclared-emit",
         };
         f.write_str(s)
     }

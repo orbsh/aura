@@ -63,6 +63,8 @@ async fn a_jobs_op_reaches_a_remote_mount_and_its_value_comes_back() {
             hooks: BTreeMap::new(),
             receives: vec![],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();

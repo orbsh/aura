@@ -191,12 +191,20 @@ async fn wildcard_route_goes_to_singleton() {
 }
 
 #[tokio::test]
-async fn emits_need_no_declaration_dead_ring_is_the_boundary() {
+async fn an_undeclared_emit_is_refused_and_a_declared_one_nobody_hears_is_dead() {
+    // ADR-0065 §1-§2: the type declares what it may publish (`emits`); an
+    // undeclared name is refused (no route, no row), and the attempt lands in
+    // the dead ring. A declared name nobody subscribes to still routes nowhere —
+    // the receiver set stays a runtime fact (NoRoute).
     let engine = Engine::start(&Default::default())
         .await
         .expect("engine boot");
     engine
-        .register(counter_of("cart", &["cart_updated"]))
+        .register(
+            counter_of("cart", &["cart_updated"])
+                .declares_emit("cart_updated")
+                .declares_emit("cart_quiet"),
+        )
         .await
         .unwrap();
     {
@@ -204,8 +212,7 @@ async fn emits_need_no_declaration_dead_ring_is_the_boundary() {
         r.router.on("cart_updated", "cart", "user_id");
     }
 
-    // ADR-0012: emits are never declared or validated — the receiver set is
-    // a runtime fact. A matching subscriber receives.
+    // A declared emit with a matching subscriber routes.
     assert!(Realm::emit(
         &engine.realm,
         Some("cart"),
@@ -216,24 +223,40 @@ async fn emits_need_no_declaration_dead_ring_is_the_boundary() {
     )
     .await
     .is_ok());
-    // No subscriber: the event lands in the dead ring — the observable
-    // boundary, not a registration error.
+    // A declared emit nobody subscribes to: the dead ring, reason no-route.
     assert!(Realm::emit(
         &engine.realm,
         Some("cart"),
-        "ghost_event",
-        serde_json::json!({
-            "event": "ghost_event"
-        })
+        "cart_quiet",
+        serde_json::json!({ "event": "cart_quiet" })
     )
     .await
     .is_ok());
+    // An UNDECLARED emit is refused before routing, and recorded.
+    let refused = Realm::emit(
+        &engine.realm,
+        Some("cart"),
+        "ghost_event",
+        serde_json::json!({ "event": "ghost_event" }),
+    )
+    .await;
+    assert!(
+        refused.is_err(),
+        "ADR-0065 §2: an undeclared emit is refused"
+    );
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let realm = engine.realm.try_lock().unwrap();
-    assert_eq!(realm.dead_events.len(), 1);
-    assert_eq!(realm.dead_events.snapshot()[0].0, "ghost_event");
+    let dead = realm.dead_events.detailed();
+    assert_eq!(dead.len(), 2, "{dead:?}");
+    assert_eq!(
+        (dead[0].0.as_str(), dead[0].2),
+        ("cart_quiet", aura_realm::event::DeadReason::NoRoute)
+    );
+    assert_eq!(
+        (dead[1].0.as_str(), dead[1].2),
+        ("ghost_event", aura_realm::event::DeadReason::UndeclaredEmit)
+    );
 }
-
 #[tokio::test]
 async fn unmatched_events_land_in_dead_ring() {
     let engine = Engine::start(&Default::default())
@@ -872,6 +895,7 @@ async fn scan_route_fans_out_to_the_hit_rows() {
         wildcard: false,
         auth: false,
         delivery: aura_booth::Delivery::Durable,
+        priority: 0,
     });
     engine.register(booth).await.unwrap();
 
@@ -952,7 +976,7 @@ async fn ctx_emit_from_inside_a_handler_delivers_like_a_realm_publish() {
         .register(BoothType::script(
             "relay",
             "steel",
-            r#"(define (interface_schema args) (hash "receives" (hash "fire" (hash) "fire_dead" (hash))))
+            r#"(define (interface_schema args) (hash "receives" (hash "fire" (hash) "fire_dead" (hash)) "emits" (list "ping" "nobody.listens")))
 (define (fire args)
   (ctx.emit (hash "event" "ping" "data" (hash "event" "ping" "user_id" "alice")))
   "emitted")

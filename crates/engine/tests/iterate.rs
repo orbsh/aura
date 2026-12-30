@@ -312,6 +312,8 @@ async fn rust_body_iterate_is_error_value() {
             hooks: BTreeMap::new(),
             receives: Vec::new(),
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();

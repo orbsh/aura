@@ -99,10 +99,20 @@ impl Engine {
         // upload). Re-introspecting at boot asked the carrier a second time and
         // wrote the answer back — a boot whose carrier could not answer erased
         // the type's schema, its routes and its `ctx.store` plan. The row wins.
+        // ADR-0065 §4: boot reload loads every persisted type as ONE batch and validates the
+        // event surface after it (a required point's subscriber may be another persisted type).
+        {
+            engine.realm.lock().await.deferred_surface_validation = true;
+        }
         for def in aura_realm::meta::load_all(&main_store)? {
             engine
                 .register_into_with(&engine.realm, def.to_type(), def.schema.clone())
                 .await?;
+        }
+        {
+            let mut r = engine.realm.lock().await;
+            r.deferred_surface_validation = false;
+            r.validate_event_surface()?;
         }
         Ok(engine)
     }
@@ -408,6 +418,14 @@ impl Engine {
                     if spec.get("transient").and_then(serde_json::Value::as_bool) == Some(true) {
                         booth = booth.transient();
                     }
+                    // ADR-0065 §3: priority orders subscribers sharing one pattern.
+                    if let Some(p) = spec
+                        .get("priority")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|p| u32::try_from(p).ok())
+                    {
+                        booth = booth.with_priority(p);
+                    }
                 }
             }
             if let Some(wildcards) = schema.get("wildcard_receives").and_then(|w| w.as_array()) {
@@ -468,8 +486,18 @@ impl Engine {
                     if transient {
                         booth = booth.transient();
                     }
+                    if let Some(p) = entry
+                        .get("priority")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|p| u32::try_from(p).ok())
+                    {
+                        booth = booth.with_priority(p);
+                    }
                 }
             }
+            // ADR-0065 §1: the declared event surface — emits and dispatch points ride the
+            // interface_schema into the type (shared parse with the realm's declaration door).
+            aura_booth::apply_event_surface(&mut booth, &schema)?;
             // Reserved lifecycle hooks (ADR-0043 §3): the introspected
             // `hooks` array seeds Declared entries — the handler lives in
             // the resident VM (bound under the reserved name at load); the

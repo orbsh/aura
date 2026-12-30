@@ -626,7 +626,10 @@ fn reporter() -> Body {
 #[tokio::test]
 async fn a_job_reports_what_happened_as_frames_the_dispatcher_can_read() {
     let engine = Engine::start(&Default::default()).await.unwrap();
-    let decls = vec![BoothDecl::new("step", reporter())];
+    // ADR-0065 §2: the emitter's own declaration carries the names it publishes.
+    let decls = vec![BoothDecl::new("step", reporter()).with_storage(json!({
+        "emits": ["progress"]
+    }))];
     // `Job::booth` is the dispatcher's address — `gravity/turn-1` in this fixture.
     let job = job(
         "job-frames",

@@ -130,6 +130,36 @@ pub struct BoothType {
     /// (ADR-0046). Only the booth knows whether its body can be re-entered,
     /// so only the booth may say.
     pub concurrency: Concurrency,
+    /// The events this type may publish (ADR-0065 §1): names or patterns. An
+    /// emit of a name not matched here is refused (ADR-0065 §2).
+    pub emits: Vec<String>,
+    /// The dispatch points this type may call (ADR-0065 §4).
+    pub dispatches: Vec<DispatchDecl>,
+}
+
+/// How a dispatch point's round answers (ADR-0065 §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DispatchMode {
+    /// Run every subscriber in order and collect every answer as a list.
+    #[default]
+    All,
+    /// Run subscribers in order and stop at the first non-`None` answer.
+    First,
+    /// At most one subscriber (static, checked at registration); its answer is the call's value.
+    Read,
+}
+
+/// One dispatch point declaration (ADR-0065 §1): an event this type may call.
+#[derive(Clone, Debug)]
+pub struct DispatchDecl {
+    /// The event name (or pattern) the point calls.
+    pub event: String,
+    pub mode: DispatchMode,
+    /// Whether a realm state without a matching subscriber is illegal (ADR-0065 §4).
+    pub required: bool,
+    /// The entry an async completion lands on (`ctx.dispatch_async`).
+    pub reply: Option<String>,
 }
 
 /// A booth instance's answer to concurrent calls.
@@ -205,6 +235,9 @@ pub struct ReceiveDecl {
     /// declaration said otherwise: a route that says nothing keeps today's
     /// meaning.
     pub delivery: Delivery,
+    /// Orders subscribers WITHIN one pattern (ADR-0065 §3): specificity precedes it;
+    /// equal priority keeps declaration order. Default 0.
+    pub priority: u32,
 }
 
 /// How an emit's target instances are resolved (event-flow.md §8.1/§8.2 —
@@ -279,6 +312,8 @@ impl BoothType {
             hooks: BTreeMap::new(),
             receives: Vec::new(),
             concurrency: Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         }
     }
 
@@ -306,6 +341,7 @@ impl BoothType {
             wildcard: false,
             auth: false,
             delivery: Delivery::Durable,
+            priority: 0,
         });
         self
     }
@@ -326,6 +362,7 @@ impl BoothType {
             wildcard: false,
             auth: false,
             delivery: Delivery::Durable,
+            priority: 0,
         });
         self
     }
@@ -351,6 +388,7 @@ impl BoothType {
             wildcard: false,
             auth: false,
             delivery: Delivery::Durable,
+            priority: 0,
         });
         self
     }
@@ -364,6 +402,7 @@ impl BoothType {
             wildcard: true,
             auth: false,
             delivery: Delivery::Durable,
+            priority: 0,
         });
         self
     }
@@ -444,6 +483,98 @@ impl BoothType {
         self.concurrency = Concurrency::Unbounded;
         self
     }
+
+    /// Declare that this type may publish `event` (ADR-0065 §1): a name or a pattern.
+    pub fn declares_emit(mut self, event: impl Into<String>) -> Self {
+        self.emits.push(event.into());
+        self
+    }
+
+    /// Declare a dispatch point this type may call (ADR-0065 §4).
+    pub fn declare_dispatch(mut self, decl: DispatchDecl) -> Self {
+        self.dispatches.push(decl);
+        self
+    }
+
+    /// Give the declaration just made a `priority` (ADR-0065 §3): the order among
+    /// subscribers sharing one pattern. Specificity precedes it.
+    pub fn with_priority(mut self, priority: u32) -> Self {
+        if let Some(last) = self.receives.last_mut() {
+            last.priority = priority;
+        }
+        self
+    }
+
+    /// Does this type's `emits` surface admit `event` (ADR-0065 §2)? An undeclared
+    /// name is refused; a declared pattern admits what it matches.
+    pub fn declares_emit_of(&self, event: &str) -> bool {
+        self.emits
+            .iter()
+            .any(|pat| event_name::matches(pat, event))
+    }
+}
+
+/// Parse the declared event surface (`emits`, `dispatches`) out of an `interface_schema`
+/// into the type (ADR-0065 §1). Shared by the engine's introspection merge and the realm's
+/// declaration door; idempotent, so both may run on the same type without duplicating entries.
+pub fn apply_event_surface(booth: &mut BoothType, schema: &serde_json::Value) -> anyhow::Result<()> {
+    if let Some(emits) = schema.get("emits").and_then(|e| e.as_array()) {
+        for (i, v) in emits.iter().enumerate() {
+            let name = v
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("emits[{i}]: a string event name or pattern"))?;
+            if event_name::is_pattern(name) {
+                event_name::validate_pattern(name)
+                    .map_err(|e| anyhow::anyhow!("emits[{i}]: {e}"))?;
+            } else {
+                event_name::validate_name(name).map_err(|e| anyhow::anyhow!("emits[{i}]: {e}"))?;
+            }
+            let name = event_name::canonical(name);
+            if !booth.emits.contains(&name) {
+                booth.emits.push(name);
+            }
+        }
+    }
+    if let Some(dispatches) = schema.get("dispatches").and_then(|d| d.as_object()) {
+        for (event, spec) in dispatches {
+            let event_c = event_name::canonical(event);
+            if event_name::is_pattern(&event_c) {
+                event_name::validate_pattern(&event_c)
+                    .map_err(|e| anyhow::anyhow!("dispatches['{event}']: {e}"))?;
+            } else {
+                event_name::validate_name(&event_c)
+                    .map_err(|e| anyhow::anyhow!("dispatches['{event}']: {e}"))?;
+            }
+            let mode = match spec.get("mode").and_then(|m| m.as_str()) {
+                Some("all") => DispatchMode::All,
+                Some("first") => DispatchMode::First,
+                Some("read") => DispatchMode::Read,
+                Some(other) => anyhow::bail!(
+                    "dispatches['{event}'].mode: `{other}` is not one of all / first / read"
+                ),
+                None => anyhow::bail!(
+                    "dispatches['{event}']: `mode` is required (all / first / read)"
+                ),
+            };
+            let required = spec
+                .get("required")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let reply = spec
+                .get("reply")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            if !booth.dispatches.iter().any(|d| d.event == event_c) {
+                booth.dispatches.push(DispatchDecl {
+                    event: event_c,
+                    mode,
+                    required,
+                    reply,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Narrow alias so the public API stays readable without a futures dep.

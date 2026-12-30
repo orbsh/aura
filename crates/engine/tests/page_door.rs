@@ -38,8 +38,11 @@ fn sink(event: &str, seen: Arc<Mutex<Vec<serde_json::Value>>>) -> BoothType {
             wildcard: false,
             auth: false,
             delivery: Delivery::Durable,
+            priority: 0,
         }],
         concurrency: Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 

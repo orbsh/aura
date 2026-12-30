@@ -122,6 +122,7 @@ impl Realm {
             idle_ttl: Duration::from_secs(30),
             cursor_ttl: DEFAULT_CURSOR_TTL,
             router: event::EventRouter::default(),
+            deferred_surface_validation: false,
             transient: HashMap::new(),
             executors: effector_runtime::carrier::executor::Executors::new(),
             pool: crate::pool::NodePool::new(),

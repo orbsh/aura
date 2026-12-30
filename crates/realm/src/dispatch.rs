@@ -162,6 +162,8 @@ impl BoothDecl {
             hooks: Default::default(),
             receives: self.receives.clone(),
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         }
     }
 }

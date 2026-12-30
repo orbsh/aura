@@ -102,6 +102,10 @@ pub struct Realm {
     /// the realm — executors die with the realm (test isolation) and hot
     /// type replacement can evict selectively.
     pub executors: effector_runtime::carrier::executor::Executors,
+    /// ADR-0065 §4: boot reload loads every persisted type as ONE batch and validates the
+    /// event surface (required points, read exclusivity) after the batch, not per type — set
+    /// while the boot loop runs, cleared (then validated) by the loader.
+    pub deferred_surface_validation: bool,
     /// The venue's connected nodes (ADR-0053). ONE pool per engine, shared by every
     /// realm it creates — a realm minted for a job inherits it the way it inherits the
     /// code base URL, because a per-realm map would be a realm where `Body::Remote`
@@ -367,6 +371,8 @@ fn remote_type(name: &str, node_alias: &str) -> BoothType {
         hooks: Default::default(),
         receives: Vec::new(),
         concurrency: aura_booth::Concurrency::Queued,
+        emits: Vec::new(),
+        dispatches: Vec::new(),
     }
 }
 

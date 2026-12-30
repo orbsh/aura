@@ -2,7 +2,7 @@
 
 > **语言：** [English](0065-the-declared-event-surface.md)（主） · [中文](0065-the-declared-event-surface.zh-CN.md)
 
-**状态：** 已采纳（2026-12-30）——设计；实现待做，见后果。取代 ADR-0012 的 emits 裁决；修订 ADR-0057 §1 的通配形状、ADR-0038 / ADR-0041 的前缀扫描，以及 ADR-0056 那道 job 门的拼写。
+**状态：** 已采纳（2026-12-30）——已实现（见后果）。取代 ADR-0012 的 emits 裁决；修订 ADR-0057 §1 的通配形状、ADR-0038 / ADR-0041 的前缀扫描，以及 ADR-0056 那道 job 门的拼写。
 **日期：** 2026-12-30
 
 ## 背景
@@ -93,7 +93,7 @@ ADR-0057 §1 把 receive 声明当作事件被命名的唯一位置，通配写�
 
 ## 后果
 
-- 实现（待做）：`aura_booth` 增加 schema 字段（`emits`、带 `mode`/`required`/`reply` 的 `dispatches`、`priority`）；引擎的 schema 合并解析它们；路由成为分段树（匹配与具体度排序），注册表键取分段形式；emit 路径检查声明；boot 批与每次注册/热替换在注册表的最终状态上校验 `required`；realm 为 `dispatch_async` 保存 pending call 表（realm 铸的 call id、期限扫描、驱逐或关闭时丢弃）并把完成投到声明的 `reply` entry；`BoothDef` 持久化这些字段；`docs/design/event-flow.md`、`realm.md`、`booth-api.md` 及其英文孪生跟着改。不设兼容别名：发出未声明名字的脚本在 emit 处停下（本仓不做别名的先例，ADR-0032 §2）。
+- 实现（2026-12-30，已落地）：`aura_booth` 增加 schema 字段（`emits`、带 `mode`/`required`/`reply` 的 `dispatches`、`priority`）与幂等解析 `apply_event_surface`；引擎的 schema 合并解析它们；路由是分段树（`crates/realm/src/event.rs`），两趟匹配；emit 路径拒绝未声明名字、dead ring 记 `UndeclaredEmit`；`validate_event_surface` 在每次注册/热替换后校验（拒绝时恢复前一状态）并在 boot 批之后校验一次；realm 为 `dispatch_async` 保存 `pending_dispatches` 并把完成投到声明的 `reply` entry；一轮的截止期是 realm 的 `dispatch_timeout`（默认 30s），未答条目变成 `Err` 条目；完成移除 pending 条目，完成作业会把被驱逐的调用方重新激活（关闭时表随 realm 丢弃）；`BoothDef` 持久化这些字段；python 由 `ast` 推导字面 `ctx.emit` 调用点，steel 的 emits 来自显式 schema；线上有 `HostOp::Dispatch` / `HostOp::DispatchAsync`；`docs/design/event-flow.md`、`realm.md`、`booth-api.md` 及其英文孪生已更新。不设兼容别名：发出未声明名字的脚本在 emit 处停下（本仓不做别名的先例，ADR-0032 §2）。
 - 迁移波：`order.*` / `ui:land.*` 一类示例与测试迁到 `order:*` / `ui:land:*`；`order.created` 这类名字是一段（没有层级），不改成 `order:created` 就不做前缀匹配；prism 的渲染器在想要任意深度的地方声明 `ui:**`（`ui:*` 现在只覆盖两段的名字）。
 - job 门改名在同一个波里牵动 induction（`Arm::Dispatch`）、effector（`HostOps`/`BridgeOps::dispatch`）与 aura（`HostOp::Dispatch`、`crates/realm/src/ctx.rs`、ADR-0056 孪生）；门本身的语义不变。
 - 场地自己的事件（`Engine::emit_in`、job 帧、定时器）不是摊位事件，不需要声明。

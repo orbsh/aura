@@ -55,9 +55,7 @@ BoothType "cart"                ← blueprint: state schema + handler + subscrip
   `BoothType::script("py-ctx", "python", source, entry)` — the type name is
   fixed here; the body (Rust handler or script) attaches to the type and is
   shared by every instance
-- **Routing**: `router.on("order.created", "cart", "user_id")` delivers to
-  `(type, key extracted from the event)`; `ctx.invoke` addresses targets the
-  same way with `{type, key}`
+- **Routing**: `router.on("order:created", "cart", "user_id")` delivers to `(type, key extracted from the event)`; `ctx.dispatch` resolves subscriber instances the same way through the event's key field
 - **State layout**: storage isolation lives at the type level (ADR-0026 §3) —
   each booth type occupies one real okm ns and declares its own collections;
   instances are documents inside it. The instance key only answers "who

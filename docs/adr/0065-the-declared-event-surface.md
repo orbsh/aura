@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0065-the-declared-event-surface.md) (primary) · [中文](0065-the-declared-event-surface.zh-CN.md)
 
-**Status:** Accepted (2026-12-30) — design; implementation pending, see Consequences. Supersedes ADR-0012 on the emits ruling; amends the wildcard shape of ADR-0057 §1, the prefix scans of ADR-0038 / ADR-0041, and the job door's spelling in ADR-0056.
+**Status:** Accepted (2026-12-30) — implemented (see Consequences). Supersedes ADR-0012 on the emits ruling; amends the wildcard shape of ADR-0057 §1, the prefix scans of ADR-0038 / ADR-0041, and the job door's spelling in ADR-0056.
 **Date:** 2026-12-30
 
 ## Context
@@ -65,7 +65,7 @@ Calling a booth (`ctx.invoke`) is a second addressing vocabulary beside the even
 
 ### 4. Dispatch points: static exclusivity and `required`, two call faces, no runtime veto
 
-- A `dispatches` entry is a point with a mode: `read` = at most one subscriber (one exclusive implementation, its answer is the call's value); `first` = run subscribers in order and stop at the first non-`None` answer; `all` = run every subscriber in order and collect every answer as a list.
+- A `dispatches` entry is a point with a mode: `read` = at most one subscriber (one exclusive implementation); `first` = run subscribers in order and stop at the first non-`None` answer; `all` = run every subscriber in order and collect every answer as a list.
 - Subscriber order is the specificity order of §3, then `priority` ascending within one pattern, then declaration order.
 - A call is a dispatch: the caller names an event its own type declared in `dispatches`; subscribers hear it through `@on` (ADR-0057 — no second listening surface and no `hook` vocabulary). The booth-addressed `ctx.invoke` (`{type, key, handler}`) retires with this ruling, and the job door of ADR-0056 gives up the word: it becomes `ctx.submit(job)`. One request, two call faces:
   - `ctx.dispatch(event, args)` waits: the round runs inline, the handler holds its serial slot while it does, and the entry list is the return value; an expiry is an error value. This is today's invoke shape re-founded on declarations.
@@ -93,7 +93,7 @@ Calling a booth (`ctx.invoke`) is a second addressing vocabulary beside the even
 
 ## Consequences
 
-- Implementation (pending): `aura_booth` gains the schema fields (`emits`, `dispatches` with `mode`, `required` and `reply`, `priority`); the engine's schema merge parses them; the router becomes a segment trie (matching + specificity order) and registry keys take the segment form; the emit path checks the declaration; the boot pass and every register/hot-swap validate `required` on the resulting registry; the realm keeps a pending-call table for `dispatch_async` (realm-minted call id, deadline sweep, drop on eviction or shutdown) and delivers completions to the declared `reply` entry; `BoothDef` persists the fields; `docs/design/event-flow.md`, `realm.md`, `booth-api.md` and their en twins follow. No compatibility alias: a script that emits an undeclared name stops at the emit seam (the repo's no-alias precedent, ADR-0032 §2).
+- Implementation (2026-12-30, landed): `aura_booth` schema fields (`emits`, `dispatches` with `mode`/`required`/`reply`, `priority`) with the idempotent parse `apply_event_surface`; the engine's schema merge parses them; the router is a segment trie (`crates/realm/src/event.rs`) with two-pass matching; the emit path refuses an undeclared name and the dead ring records `UndeclaredEmit`; `validate_event_surface` runs after every register/hot-swap (a refusal restores the previous state) and once after the boot batch; the realm keeps `pending_dispatches` for `dispatch_async` and delivers completions to the declared `reply` entry; round deadlines are the realm's `dispatch_timeout` (30s default) and unanswered entries become `Err` entries; completion removes the pending entry, a completion job re-activates an evicted caller (shutdown drops the table with the realm); `BoothDef` persists the fields; python derives literal `ctx.emit` call sites by `ast`, steel takes its emits from the explicit schema; the wire carries `HostOp::Dispatch` / `HostOp::DispatchAsync`; `docs/design/event-flow.md`, `realm.md`, `booth-api.md` and their en twins are updated. No compatibility alias: a script that emits an undeclared name stops at the emit seam (the repo's no-alias precedent, ADR-0032 §2).
 - Migration wave: `order.*` / `ui:land.*` style examples and tests move to `order:*` / `ui:land:*`; names such as `order.created` stay one segment (no hierarchy) unless rewritten to `order:created`; prism's renderer declares `ui:**` where it meant every depth (`ui:*` now covers two-segment names only).
 - The job-door rename touches induction (`Arm::Dispatch`), effector (`HostOps`/`BridgeOps::dispatch`) and aura (`HostOp::Dispatch`, `crates/realm/src/ctx.rs`, ADR-0056 twins) in one wave; the door's semantics do not change.
 - The venue's own events (`Engine::emit_in`, job frames, timers) are not booth events and take no declaration.

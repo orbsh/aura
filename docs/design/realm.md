@@ -5,13 +5,13 @@
 
 ## 1. 场域与摊位
 
-Aura 的通信原语是**共享场域**（event realm）而不是 ActorRef 直发：摊位不持有彼此的地址，通过 `ctx.emit` 发布事件、通过 `@on` / `ctx.on` 订阅事件来协作——发射者不知道谁在听，接收者也不关心谁发射。直接调用（`ctx.invoke`）是独立的、显式的请求-响应路径，不占用事件队列。
+Aura 的通信原语是**共享场域**（event realm）而不是 ActorRef 直发：摊位不持有彼此的地址，通过 `ctx.emit` 发布事件、通过 `@on` / `ctx.on` 订阅事件来协作——发射者不知道谁在听，接收者也不关心谁发射。事件寻址调用（`ctx.dispatch` / `ctx.dispatch_async`，ADR-0065 §4）是声明面约束的请求-响应路径；job 派发（`ctx.submit`，ADR-0056）另开临时 realm 干活。两者都不占事件队列。
 
 外部世界（HTTP/WS）的协议处理不在引擎里：网关（如 prism）把外部请求翻成 `emit` 或 `call`，再把摊位的事件/结果翻回协议。Aura 核心只认识事件、调用、摊位与存储，不内建 HTTP/WS 服务器。
 
 **摊位承诺的是调度语义**：按实例键串行、状态住在本类型声明的 collections、失败是值（ADR-0012、ADR-0026）。它不承诺传统 actor 的邮箱模型——per-摊位 mailbox 已退役（ADR-0014），事件投递是 MQ 形态：按 `(event, instance key)` 切分的持久队列加每个订阅类型各自的游标，多个订阅者共享一行事实。驻留也不同于永久邮箱：实例可睡、可驱逐，唤醒靠积压与游标（scale-to-zero）。一句话，参与者是 **MQ 投递、按实例键串行的状态消费者**。
 
-事件名是引用，不是地址：`emit("order.created", data)` 写的是一个事实，接收者集合是运行时的事实（ADR-0012）。没有 `emits` 白名单、没有“必须先声明谁订阅”的注册表；没有任何路由匹配或无法投递的 emit 落入 realm 的 dead ring，那是可观测的审计面（§5）。
+事件名是引用，不是地址：`emit("order:created", data)` 写的是一个事实，接收者集合是运行时的事实（ADR-0012，产出面按 ADR-0065 §1–§2 修订：类型在 `interface_schema.emits` 声明可发布的名字或模式，未声明的 emit 被拒并记 `undeclared-emit`）。事件名是按段组成的序列（`:` 与 `/` 是同一分隔符，规范拼写 `:`；整段 `*` 匹配一段、`**` 任意深度，ADR-0065 §3）。没有任何路由匹配或无法投递的 emit 落入 realm 的 dead ring，那是可观测的审计面（§5）。
 
 ## 2. Realm：隔离边界
 
@@ -19,7 +19,7 @@ Realm 是隔离域：一个 realm 拥有自己的类型注册表、事件路由�
 
 - **`main` 是普通持久 realm**：空库首次启动时创建（id 1）；没有不带前缀的系统 realm。`EngineConfig.realm` 指定 `Engine::start` 打开哪一个（默认 `main`）；其余 realm 经 `RealmSet::open` 按名打开，或经 `register_in` / `call_in` / `emit_in` 等接口访问。
 - **打开即创建**：`open(name)` 未命中就分配 id 并写 `realms` 行；销毁删行与整段前缀键，id 水位不回退，永不复用。realm 之间不嵌套。
-- **临时 realm**：`RealmSet::create_ephemeral` 铸造 uuidv7，配一个独立的纯内存存储，不写任何行、不占 id 水位。Dispatch（§7）用它承载“定义随任务到达”的工作：声明作为数据进入，realm 建临时域、注册类型、执行 ops、销毁；除帧与 `JobOutcome` 外什么都不越过边界（ADR-0051）。临时 realm 没有 `ctx.dispatch` 门，不能再派发（ADR-0056）。
+- **临时 realm**：`RealmSet::create_ephemeral` 铸造 uuidv7，配一个独立的纯内存存储，不写任何行、不占 id 水位。Dispatch（§7）用它承载“定义随任务到达”的工作：声明作为数据进入，realm 建临时域、注册类型、执行 ops、销毁；除帧与 `JobOutcome` 外什么都不越过边界（ADR-0051）。临时 realm 没有 `ctx.submit` 门，不能再派发（ADR-0056）。
 
 联邦裁决（ADR-0013）下节点各自自治：realm 与它的状态住在本节点，不跨节点复制，不做共识或全局放置。跨节点身份认证由部署面的 well-known 协议负责；需要批量交换的外部数据走资源授权（[storage.md §6](storage.md)）或明确的远端调用，不共享存储。
 
@@ -31,7 +31,7 @@ Realm 是隔离域：一个 realm 拥有自己的类型注册表、事件路由�
 
 **注册与发布**。`Engine::register`（以及带 realm / 已自省 schema 的变体、`register_decl`）完成一次上传：
 
-1. Host 调一次 `interface_schema()`（或脚本 carrier 从装饰器 / `on` 内建推导并合并显式声明），得到 `receives` / `wildcard_receives` / `hooks` / `lifecycle` / `storage`。
+1. Host 调一次 `interface_schema()`（或脚本 carrier 从装饰器 / `on` 内建推导并合并显式声明），得到 `receives` / `wildcard_receives` / `emits` / `dispatches` / `hooks` / `lifecycle` / `storage`。
 2. 类型身份经 `BoothName`（ns 30）发 id、得到类型 ns `100 + id`；定义行写 `BoothDef`（ns 31），脚本字节写内容寻址的 `CodeBlob`（ns 32，`sha256` 去重，同码同 blob）。
 3. 订阅装配进持久 `EventRoute`（ns 25）与内存 `EventRouter`；`storage` 解析成 `StorePlan`（§4）。
 4. 同名再注册是热替换：旧版本的路由被撤、驻留实例被回收，下一条消息按新代码冷启动；`interface_schema` 只在上传时自省一次，boot 重载直接用 `BoothDef` 里的 schema 副本，不再问载体。
@@ -57,13 +57,15 @@ schema 的字段（各语言写法见 [booth-api.md](booth-api.md)）：
 
 | 字段 | 形状 | 作用 |
 |:---|:---|:---|
-| `receives` | `{ "<event>": { "key"?: "<payload 字段>", "resolve"?: {"collection", "index", "probe_field"}, "entry"?, "auth"?, "transient"? } }` | 精确事件订阅；`key` 取 payload 字段定位实例，`resolve` 用索引扫描扇出，两者皆无 = 单例投递（ADR-0038 §3） |
-| `wildcard_receives` | 模式字符串或 `{ "pattern", "key"?, "entry"?, "auth"?, "transient"? }` 的数组 | 前缀通配订阅（`prefix.*` 或 `prefix:*` 形态，末尾 `*` 是唯一通配），默认单例；对象形态可声明 key 寻址、entry 绑定与门禁/瞬态开关 |
+| `receives` | `{ "<event>": { "key"?: "<payload 字段>", "resolve"?: {"collection", "index", "probe_field"}, "entry"?, "auth"?, "transient"?, "priority"? } }` | 精确事件订阅；`key` 取 payload 字段定位实例，`resolve` 用索引扫描扇出，两者皆无 = 单例投递（ADR-0038 §3）；`priority` 定同一模式内的订阅者次序 |
+| `wildcard_receives` | 模式字符串或 `{ "pattern", "key"?, "entry"?, "auth"?, "transient"?, "priority"? }` 的数组 | 分段通配订阅（ADR-0065 §3：整段 `*` 匹配一段、`**` 任意深度；`prefix.*`、`ui:land*` 这类非整段写法注册期拒绝），默认单例；对象形态可声明 key 寻址、entry 绑定、门禁/瞬态开关与 priority |
+| `emits` | 字符串数组（事件名或模式） | 本类型可以发布的事件（ADR-0065 §1）；未声明的 emit 被拒并记 `undeclared-emit`（§2） |
+| `dispatches` | `{ "<event>": { "mode": "all" \| "first" \| "read", "required"?, "reply"? } }` | 本类型可以调用的事件点（ADR-0065 §4）；`ctx.dispatch` / `ctx.dispatch_async` 的声明面，`read` 至多一订阅者、`required` 必须有人听（注册面每次变更后校验） |
 | `hooks` | 字符串数组 | 保留生命周期钩子：`__sleep`、`__wake`、`__on_timer`；与订阅分开，不进 `receives`，外部不能作为事件发射 |
 | `lifecycle` | `{ "idle_ttl"?, "max_exec"?, "concurrency"? }` | 驻留 TTL、单作业执行预算、并发模式；TTL 与预算接受带单位字符串（`300s` / `5m` / `2h`）或秒数 |
 | `storage` | `{ "collections": { "<name>": <CollectionSchema 及其 indexes / reduces> } }` | 类型声明的 collections；解析成 `StorePlan` 后才可 `ctx.store`，见 [storage.md §5](storage.md) |
 
-`entry` 表示“订阅的事件名”与“body 里被调用的函数名”不同（如 `ui:add-to-cart` 绑定到 `add_to_cart`）；`auth` 标记只服务有绑定用户的发送方；`transient` 把投递从持久 MQ 改成实例队列（§5）。`emits` 不收集、不声明、不校验（ADR-0012）；也没有摊位级 `returns` 契约——直接调用在调用的 `handler` 字段里显式点名函数，函数返回值就是结果。
+`entry` 表示“订阅的事件名”与“body 里被调用的函数名”不同（如 `ui:add-to-cart` 绑定到 `add_to_cart`）；`auth` 标记只服务有绑定用户的发送方；`transient` 把投递从持久 MQ 改成实例队列（§5）；`priority` 排同一模式内的订阅者。`emits` 由类型声明且未声明的 emit 被拒（ADR-0065 §1–§2）；寻址调用是事件寻址的 `ctx.dispatch` / `ctx.dispatch_async`（§4），场域面 `engine.invoke` 仍可按 `handler` 直达。
 
 ## 5. 事件投递
 
@@ -93,24 +95,24 @@ schema 的字段（各语言写法见 [booth-api.md](booth-api.md)）：
 | `ctx.store(op)` | 一条 okm Collection 指令，作用于本类型声明的 collections（storage.md §5） |
 | `ctx.schema(arg)` | 本类型持久化的 `interface_schema` 副本（反射用） |
 | `ctx.resource({...})` | 外部耐久数据的授权面（git / object / archive / sql；[storage.md §6](storage.md)） |
-| `ctx.invoke({"type", "key", "handler", "args"})` | 直接调用目标摊位的 handler，阻塞等待返回值或失败值 |
+| `ctx.dispatch({"event", "args"})` / `ctx.dispatch_async({"event", "args"})` | 事件寻址调用（ADR-0065 §4）：同步返回 `{booth_type, instance_key, ok\|err}` 条目列表；异步立即返回 realm 铸的 call id，完成作为新作业落到调用方的 `reply` 入口 |
 | `ctx.queue.depth(event)` / `ctx.queue.skip_to_head(event)` | 本实例在该事件队列上的积压点读 / 游标跳到写头 |
 | `ctx.timer.register({"at_ms", "tag", "durable"})` / `ctx.timer.cancel({"timer_id"})` | 命令式定时；`durable: true` 落 `TimerEntry`（ns 27）并跨重启重建，触发以 `__on_timer` 作业携带 tags 列表 |
 | `ctx.iterate.start` / `next` / `dispose` | 拉取类型化的流（ADR-0034 / 0036），`stream_id` 只归发起实例可见 |
-| `ctx.dispatch(job)` | 场域唯一允许摊位派发 job 的门（ADR-0056）；见 §7 |
+| `ctx.submit(job)` | 场域唯一允许摊位派发 job 的门（ADR-0056，ADR-0065 §5 改名）；见 §7 |
 | `ctx.stop.poll` / `ctx.stop.clear` | 协作式停止位（ADR-0047）：激活在自带边界上读，决定是否提前结束本次作业 |
 
 不在 `ctx` 上的能力：`interface_schema()` 是上传期契约（执行中的摊位只读 `ctx.schema`）；函数的 return 是语言原生行为，Host 把它作为调用的结果；HTTP/WS 属于网关或资源面；`sleep` 与事件组合模式没有专用原语，定时用 `ctx.timer`，跨事件聚合用持久状态。各语言函数签名、参数编码与 carrier 差异见 [booth-api.md](booth-api.md)。
 
 ## 7. 直接调用、流与 job 派发
 
-**`ctx.invoke` / `engine.call`**。调用是点对点的请求-响应，不进事件队列：调用方声明目标 `{type, key, handler, args}`（`ctx.invoke` 的 `handler` 必填，没有隐式入口名），作业入目标实例的队列或并行槽位，由该实例的并发声明决定排队还是重叠。热路径（`CallSpec` 默认 `Hot`）在调用方任务上等 oneshot，超时是失败值；冷路径（`Cold`）登记一个 `Pending` 调用 id 后立即返回，结果以后经 `resolve_call` 回来——realm 只做关联，不保存会话/续体快照（恢复由上层如 gravity 的会话负责）。超时与中断都作为失败值返回，不 panic；`stop_interrupt`（ADR-0047 阶段二）可以把正在等待的调用变成终局的中断值。
+**`ctx.dispatch` / `engine.call`**。调用是点对点的请求-响应，不进事件队列：脚本面按事件寻址（`ctx.dispatch(event, args)` / `ctx.dispatch_async`，目标是本类型 `dispatches` 声明的事件与订阅它的路由，见 ADR-0065 §4；`ctx.invoke({type,key,handler})` 已退役）；场域面 `engine.call` 仍按 `{type, key, handler, args}` 直达 handler，作业入目标实例的队列或并行槽位，由该实例的并发声明决定排队还是重叠。热路径（`CallSpec` 默认 `Hot`）在调用方任务上等 oneshot，超时是失败值；冷路径（`Cold`）登记一个 `Pending` 调用 id 后立即返回，结果以后经 `resolve_call` 回来——realm 只做关联，不保存会话/续体快照（恢复由上层如 gravity 的会话负责）。超时与中断都作为失败值返回，不 panic；`stop_interrupt`（ADR-0047 阶段二）可以把正在等待的调用变成终局的中断值。
 
 **停止位**。停止不是又一条事件：`stop_set` 给一个激活置位，运行中的脚本通过 `ctx.stop.poll` 在自选边界读到并收尾；`ctx.stop.clear` 清位，避免残留到下一次激活。它是协作式信号，不抢占正在执行的宿主调用。
 
 **流（iterate）**。`ctx.iterate.start / next / dispose` 把生产者的生成器/游标拉成逐个值；流动词也是请求帧，与 `invoke` 共用同一套信封（ADR-0036）。`stream_id` 属于发起它的实例，流不跨实例；实例驱逐或 realm 销毁时流随之失效（ADR-0034）。
 
-**job 派发（`ctx.dispatch`）**。工作没有预注册定义时，摊位把一份 job 交给 realm 的门：参数就是 effector 的 job 信封（id、scope、ops、resources、placement），门用调用者的 `ctx.self` 回填 `booth`，realm 先做整体预检，再铸造临时 realm、在其中注册随任务带来的声明（调用者 realm 已注册的同名类型会被种子化进来，调用方不必重复上传），按顺序执行 ops，最后销毁临时 realm，返回 `JobOutcome`（job、booth、realm、placement、nodes、ops、destroyed）。job 的 realm 没有门，不能再派发；这条桥只有一个阻塞调用、一个结果，没有进度、流式或取消句柄。
+**job 派发（`ctx.submit`）**。工作没有预注册定义时，摊位把一份 job 交给 realm 的门：参数就是 effector 的 job 信封（id、scope、ops、resources、placement），门用调用者的 `ctx.self` 回填 `booth`，realm 先做整体预检，再铸造临时 realm、在其中注册随任务带来的声明（调用者 realm 已注册的同名类型会被种子化进来，调用方不必重复上传），按顺序执行 ops，最后销毁临时 realm，返回 `JobOutcome`（job、booth、realm、placement、nodes、ops、destroyed）。job 的 realm 没有门，不能再派发；这条桥只有一个阻塞调用、一个结果，没有进度、流式或取消句柄。
 
 **远端摊位与节点池**。`Body::Remote` 的摊位由节点的 effector 执行，节点是部署连入 venue 的节点池成员（ADR-0053；机器身份即地址，ADR-0054）；每个引擎一个节点池，所有 realm 共享，job 的临时 realm 只看到其 placement 允许的节点（ADR-0051）。远端调用的等待与关联挂在节点的连接上，按调用 id 配对，跨 realm 共享不丢回包；代码引用由 `code_base_url` + `sha256` 组成（ADR-0027），在 realm 的 `code_base_url` 未配置时远端类型在派发时返回错误值。
 

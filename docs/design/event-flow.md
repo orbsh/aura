@@ -47,8 +47,7 @@
 
 五条不变式（§2 的推导即它们的展开）：
 
-1. **emit 无接收者地址**。发起者只喊事实 `emit(event, data)`；接收者集合是运行时
-   事实，发起时不可知也不应可知（ADR-0012：无 emits 白名单，dead ring 是观测面）。
+1. **emit 无接收者地址**。发起者只喊事实 `emit(event, data)`；接收者集合是运行时事实，发起时不可知也不应可知（ADR-0012，产出面按 ADR-0065 §1–§2 修订：类型在 `interface_schema.emits` 声明可发布的名字或模式，未声明的 emit 被拒并记 `UndeclaredEmit`；声明了没人听的 emit 是 dead ring 的 `NoRoute`，它仍是观测面）。
 2. **订阅是自我登记**。一行 `on` 的主语 = 声明所在的 BoothType，作者面不写类型名
    （`ReceiveDecl{event, key_field, wildcard}` 没有类型字段；框架
    `router.on(event, booth.name, decl)` 填主语）。冒充别的类型的订阅在声明面上
@@ -116,8 +115,7 @@
    东西，不要塞进同一个值）。
 6. **键是定宽二进制段、无文本分隔符，行里不能存字符串；而事件名是开放词汇，不配真实
    ns。** → **落点：EventName（ns 20）** 代理 id 字典：键 `id u32`（4 B）；值 = `name String`
-   + `by_name` 文本索引（变长字段，ADR-0005：至多一个、必须最后、不带长度前缀——所以匹配
-   靠行校验：无分隔符，"add" 会前缀命中 "add_to_cart"，行比较才是精确性）。
+   + `by_name` 文本索引（变长字段，ADR-0005：至多一个、必须最后、不带长度前缀；索引是名字查表，不承担匹配——ADR-0065 §3 起事件名匹配是按规范 `:` 渲染的分段整段匹配，由分段匹配器做，不靠文本前缀）。
 7. **光有队列没人知道该投给谁；订阅事实还必须扛重启**（不重新内省脚本）。
    → **落点：EventRoute（ns 25）**，注册时把类型的 `receives` 装配成行：
    键 `[event_id u32][booth_id u32]`（8 B）；值 = `booth_id u32` 镜像（索引字段必须是载荷字段）
@@ -183,12 +181,11 @@
 
 `crates/realm/src/events.rs::emit`：
 
-- 匹配走**内存** `EventRouter`：`exact: HashMap<事件名, Vec<Route>>` +
-  `wildcard: Vec<(前缀, Route)>`（线性扫——通配数构造性地小，Trie 是过度设计）。
+- 匹配走**内存** `EventRouter`，事件名上的分段树（ADR-0065 §3）：每段一个节点，子节点按字面 → `*` → `**` 排序；匹配逐段走（先字面、再 `*`），无 `**` 的一趟走完后再走 `**` 边（吸深、优先级最低）。`priority` 排同一模式节点的路由列表；具体度永远先于它。
 - 匹配形状是集合不是单值：一个事件名可同时命中精确路由和若干通配路由，逐条独立投递。
 - **dead ring**（`realm.dead_events.push`：有界环形缓冲，进程内存、重启即空——它收
   「没送达的事实」作诊断输出，不是可重试的工作）。方向要分清：有路由匹配但实例没活着
-  不是丢失，是 backlog 写入（§6.1）。六个入口（`DeadReason`）：`BrokenRoute`（匹配到路由但解析失败——扫描引用的 collection/index 未声明、或该类型没有存储计划；这是**注册错误**，不是"没人订阅"）、`NoRoute`（无任何路由匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、`NoTarget`（匹配并解析成功，但目标集合为空——扫描零命中，ADR-0038 §4(b) 的第三类）、`AppendFailed`（匹配到但 `mq::append` 存储故障）、`DeliveryFailed`（事实已入队、但声明的 entry 不存在或调用失败，ADR-0045）——没写完的事实与没人订阅共用一个观测面。
+  不是丢失，是 backlog 写入（§6.1）。七个入口（`DeadReason`）：`BrokenRoute`（匹配到路由但解析失败——扫描引用的 collection/index 未声明、或该类型没有存储计划；这是**注册错误**，不是"没人订阅"）、`NoRoute`（无任何路由匹配）、`MissingKeyField`（匹配到路由但 payload 缺声明的 key 字段，ADR-0038 §4）、`NoTarget`（匹配并解析成功，但目标集合为空——扫描零命中，ADR-0038 §4(b) 的第三类）、`AppendFailed`（匹配到但 `mq::append` 存储故障）、`DeliveryFailed`（事实已入队、但声明的 entry 不存在或调用失败，ADR-0045）、`UndeclaredEmit`（ADR-0065 §2：发射类型没在 `emits` 面声明该事件，路由前即拒）——没写完的事实与没人订阅共用一个观测面。
 - 持久真相源是 EventRoute 注册表（ns 25）：重启后路由存活，不需要重新内省脚本；
   内存 router 是它的热面，boot reload 时经同一注册代码重建。注册表行是
   订阅事实 + 压缩水位分母。
@@ -236,8 +233,7 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
 然后每个实例起一条 consumer loop：
 
 - 键位路由：切片 = 本实例的 key；键空路由（含通配）：切片 = 单例。
-- 每轮扫**全部**绑定队列：通配订阅用 `mq::events_matching(prefix)` 每轮重新展开成
-  具体事件名（新名字自动加入）；其余订阅用声明的事件名本身。
+- 每轮扫**全部**绑定队列：通配订阅用 `mq::events_matching(pattern)`（按匹配器扫 EventName 注册表）每轮重新展开成具体事件名（新名字自动加入）；其余订阅用声明的事件名本身。
 - 每个队列：读游标 → `mq::backlog(取游标之后的行)` → 逐行 `run_job` 串行执行 →
   `mq::advance`。backlog 是切片前缀的全扫（无批上限），收敛靠游标推进与压缩。
 - 一轮无进展则 park 50ms。**同实例串行、异实例并行在这个循环里，不在锁里。**
@@ -255,8 +251,7 @@ emit 的一趟分两段：先逐条匹配 route 解析出切片（并同 pass �
 水位在 **emit 路径**（写路径压缩），分母不是游标键而是 **EventRoute 注册表**：
 
 - 一个游标行只在其所属类型**当前**注册了**匹配该具体事件**的 route 时才进分母
-  （`mq::booth_subscribes`：精确行按 event_id 匹配，通配行按前缀匹配——注册表存的是
-  模式串）。实例被驱逐不进/不出分母（backlog 还等着重放）；类型热替换或注销使 route
+  （`mq::booth_subscribes`：精确行按 event_id 匹配，通配行按存下的模式串走分段匹配器，ADR-0065 §3）。实例被驱逐不进/不出分母（backlog 还等着重放）；类型热替换或注销使 route
   消失，其陈旧游标行随之掉出分母（§4 的 drop 语义在下游的解释）。
   （实施 §6.3 时补的一处：原先只按精确 event_id 查表，会让**通配**订阅者静默掉出分母、
   积压被压缩吃掉——违反 §1 不变式 5。）

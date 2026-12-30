@@ -63,10 +63,7 @@ magnet:
 
 Five invariants (§2 is their unfolding):
 
-1. **An emit carries no receiver address.** The caller states the fact
-   `emit(event, data)`; the receiver set is a runtime fact — unknowable at
-   emit time and it should stay that way (ADR-0012: no emits whitelist, the
-   dead ring is the observation surface).
+1. **An emit carries no receiver address.** The caller states the fact `emit(event, data)`; the receiver set is a runtime fact — unknowable at emit time and it should stay that way (ADR-0012, its producer side amended by ADR-0065 §1–§2: a type declares the names or patterns it may publish in `interface_schema.emits`, an undeclared emit is refused and recorded as `UndeclaredEmit`; a declared emit nobody listens to is the dead ring's `NoRoute`, which stays the observation surface).
 2. **Subscribing is self-registration.** The subject of one `on` line IS the
    BoothType the declaration lives on; the authoring surface never writes a
    type name (`ReceiveDecl{event, key_field, wildcard}` has no type field;
@@ -174,10 +171,7 @@ notes — they are how a landing is implemented, never why it is the landing
 6. **Keys are fixed-width binary segments with no text delimiter — a row cannot
    store a string; and event names are an open vocabulary that earns no real
    ns.** → **Landing: EventName (ns 20)**, the proxy-id dictionary: key `id u32` (4 B);
-   value = `name String` + the `by_name` text index (one variable-length field, ADR-0005:
-   at most one, last, no length prefix — so matching needs the row verify: with no
-   delimiter, "add" prefix-matches "add_to_cart", and the row comparison is the
-   exactness).
+   value = `name String` + the `by_name` text index (one variable-length field, ADR-0005: at most one, last, no length prefix; the index is a name lookup, not a matcher — since ADR-0065 §3 event-name matching is whole-segment matching over the canonical `:` rendering, done by the segment matcher, never by text prefix).
 7. **A queue alone does not tell anyone whom to deliver to; the subscription
    facts must also survive restart** (without re-introspecting scripts).
    → **Landing: EventRoute (ns 25)**: registration assembles each type's
@@ -265,25 +259,12 @@ inside a type is the identity** — the event name itself carries no subject.
 
 `crates/realm/src/events.rs::emit`:
 
-- Matching runs on the in-memory `EventRouter`:
-  `exact: HashMap<name, Vec<Route>>` + `wildcard: Vec<(prefix, Route)>` (linear
-  scan — the wildcard count is small by construction; a Trie is
-  over-engineering).
-- The match is a SET, not a single value: one event name may hit exact routes
-  AND wildcard routes; each delivers independently.
+- Matching runs on the in-memory `EventRouter`, a segment trie over the names (ADR-0065 §3): one node per segment, children keyed literal → `*` → `**`; matching walks segment by segment (literal, then `*`), and after the no-`**` pass walks `**` edges (depth-absorbing, lowest priority). `priority` orders one pattern node's route list; specificity always precedes it.
+- The match is a SET, not a single value: one event name may hit exact routes AND wildcard routes; each delivers independently.
 - **The dead ring** (`realm.dead_events.push`: a bounded ring buffer, process
   memory, empty on restart — it collects "facts that never reached anyone" as
   diagnostic output, not retryable work). Direction matters: a matched route whose
-  instance is not live is not a loss — it is a backlog write (§6.1). Six entries
-  (`DeadReason`): `BrokenRoute` (a route matched but its resolution failed — the
-  scan's collection/index is undeclared, or the type has no storage plan: a
-  REGISTRATION fault, not "nobody subscribed")
-  (`DeadReason`): `NoRoute` (no route matched at all); `MissingKeyField` (a route
-  matched but the payload lacks the declared key field, ADR-0038 §4); `NoTarget`
-  (the route resolved and its target set was EMPTY — a scan with no hit, ADR-0038
-  §4(b)'s third class); `AppendFailed` (matched but the `mq::append` storage
-  fault); `DeliveryFailed` (the fact reached its subscriber's queue and the
-  declared entry could not be called, ADR-0045).
+  instance is not live is not a loss — it is a backlog write (§6.1). Seven entries (`DeadReason`): `BrokenRoute` (a route matched but its resolution failed — the scan's collection/index is undeclared, or the type has no storage plan: a REGISTRATION fault, not "nobody subscribed"); `NoRoute` (no route matched at all); `MissingKeyField` (a route matched but the payload lacks the declared key field, ADR-0038 §4); `NoTarget` (the route resolved and its target set was EMPTY — a scan with no hit, ADR-0038 §4(b)'s third class); `AppendFailed` (matched but the `mq::append` storage fault); `DeliveryFailed` (the fact reached its subscriber's queue and the declared entry could not be called, ADR-0045); `UndeclaredEmit` (ADR-0065 §2: the emitting type did not declare the event in its `emits` surface — refused before routing).
 - The persisted source of truth is the EventRoute registry (ns 25): routes
   survive restart without re-introspecting scripts; the in-memory router is its
   hot face, rebuilt on boot reload through the SAME registration code. Registry
@@ -341,9 +322,7 @@ in-memory `router.routes_of`) and then each instance runs one consumer loop:
 
 - A keyed route: slice = this instance's key; a key-less route (wildcards
   included): slice = the singleton.
-- Every cycle sweeps ALL bound queues: a wildcard subscription re-expands via
-  `mq::events_matching(prefix)` into concrete event names each pass (new names
-  join automatically); other subscriptions use the declared event name itself.
+- Every cycle sweeps ALL bound queues: a wildcard subscription re-expands via `mq::events_matching(pattern)` (a matcher scan over the EventName registry) into concrete event names each pass (new names join automatically); other subscriptions use the declared event name itself.
 - Per queue: read the cursor → `mq::backlog` (the rows after the cursor) → run
   each row's `run_job` serially → `mq::advance`. `backlog` is a full scan of the
   slice prefix (no batch cap); convergence rides cursor advance and
@@ -369,8 +348,7 @@ The watermark runs on the EMIT path (write-path compaction), and its
 denominator is the **EventRoute registry**, not the raw cursor keys:
 
 - A cursor row enters the denominator only if its type CURRENTLY registers a
-  route that MATCHES this concrete event (`mq::booth_subscribes`: exact rows by
-  event_id, wildcard rows by prefix — the registry stores the pattern). Eviction
+  route that MATCHES this concrete event (`mq::booth_subscribes`: exact rows by event_id, wildcard rows by the segment matcher over the stored pattern, ADR-0065 §3). Eviction
   neither adds nor removes a row (its backlog still awaits replay); a type hot
   swap or deregistration drops the route, and the stale cursor row falls out of
   the denominator (the downstream reading of §4's drop semantics).

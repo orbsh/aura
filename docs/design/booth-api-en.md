@@ -34,14 +34,14 @@ def add(args): ...
 @on("remove_from_cart")             # no key → singleton consumer
 def remove(args): ...
 
-@on("order.*")                      # prefix wildcard → wildcard_receives, singleton
+@on("order:*")                      # whole-segment wildcard → wildcard_receives, singleton
 def audit(args): ...
 
 @on("ui:*", auth=True)              # gated wildcard: {"pattern": "ui:*", "auth": true}
 def draw(args): ...
 ```
 
-A wildcard is a PREFIX plus `*`, in whatever namespace it lives in (`order.*` and `ui:*` are the same shape). Its entry in `wildcard_receives` is an object carrying its own knobs — `{"pattern": …, "auth": true}` — so a gate is expressible on a wildcard and not only on an exact event; a bare pattern string is still read as the zero-knob declaration it is.
+A wildcard is a **whole segment** on a segmented name (ADR-0065 §3): the name is split on `:` or `/` (the same separator, canonical rendering `:`; `.`, `-`, `_` are ordinary segment characters, so `order.created` is one segment), a `*` segment matches exactly one segment and `**` matches any depth (zero or more); `ui:land*`, `*foo`, `order.*` are refused at registration. Its entry in `wildcard_receives` is an object carrying its own knobs — `{"pattern": …, "auth": true}` — so a gate is expressible on a wildcard and not only on an exact event; a bare pattern string is still read as the zero-knob declaration it is.
 
 **Delivery semantics: event queues, not the instance's queue**. An event
 belongs to no booth — `emit("add_to_cart", data)` writes the event into
@@ -54,24 +54,11 @@ Booth instances subscribe to queues per their `@on` declarations; a
 per-subscription cursor keeps each instance's consumption serial — the
 instance does not own the queue.
 
-**Emits are never declared, collected, or validated (ADR-0012)**: the
-receiver set of an event is a runtime fact — an emit with no subscriber
-lands in the dead-event ring, which is the observable audit surface.
-Source-level emit collection is deferred until it serves a real consumer
-(the Windmill criterion: parse when the parse drives an action only the
-parse can make correct).
+**Emits are declared, and an undeclared emit is refused (ADR-0065 §1–§2)**: a type declares in `interface_schema.emits` the event names or patterns it may publish; `ctx.emit` of a name not declared there is not routed (no queue row, no delivery), the script sees an error value, and the dead ring records `undeclared-emit`. The receiver set is still a runtime fact — a declared emit nobody subscribed to is the dead ring's `NoRoute`. Carriers derive what they can from the source (python parses literal `ctx.emit` call sites with `ast` and merges them; steel collects only `@on`, the rest is the explicit schema) and merge that with the explicit schema and the SDK's own declared names. Host-side publishing (`Engine::emit_in`, job frames, the timer's `__on_timer`) is the venue speaking and is outside the declaration.
 
-**`interface_schema` is assembled implicitly and merged with the explicit
-part**: the carrier builds an implicit `interface_schema` at module
-assembly (`receives` from `@on` parameters, wildcards into
-`wildcard_receives`) and merges it field-wise with a partial explicit
-declaration the script writes — decorators own receives, the script
-contributes lifecycle and anything else the decorators cannot express.
-The single merged function is the only thing aura calls. Rust assembles
-it from the induction-guest `Guest` builder (the same registry its
-`.on`/`.hook` declarations feed — ADR-0043 §5, PLAN 4.21); steel/python
-via the carrier collectors; nushell/induction child processes hand-write the
-reply.
+**`interface_schema` is assembled implicitly and merged with the explicit part**: the carrier builds an implicit `interface_schema` at module assembly (`receives` from `@on` parameters, wildcards into `wildcard_receives`, literal emits into `emits`) and merges it field-wise with a partial explicit declaration the script writes — decorators own receives, the script contributes lifecycle, dispatches and anything else the decorators cannot express. The single merged function is the only thing aura calls. Rust assembles it from the induction-guest `Guest` builder (the same registry its `.on`/`.hook` declarations feed — ADR-0043 §5, PLAN 4.21); steel/python via the carrier collectors; nushell/induction child processes hand-write the reply.
+
+**`dispatches` and the two call faces (ADR-0065 §4)**: `interface_schema.dispatches` declares the event points this type may call — `{event: {mode: all|first|read, required?: bool, reply?: entry}}` (`mode` is required; a `read` point has at most one subscriber, a `required` point must have one after every registration-surface change, refused by name otherwise). Subscribers are ordered by pattern specificity (exact name → `*` segments without `**` → `**` edges, per-segment literal first), then `priority`, then declaration; `all` collects every answer, `first` stops at the first non-null success, `read` is the single implementation point. The async completion is a NEW activation (local variables do not survive, state lives in `ctx.store`; eviction loses nothing durable, a `session` type loses its implicit state).
 
 ## Common Contract (All Languages)
 
@@ -79,7 +66,7 @@ A script Booth = **one source file** + **a set of handler functions**:
 
 | Function | Required | Purpose |
 |----------|----------|---------|
-| handlers (multiple `@on` functions) | yes | Message-handling entries; the event name maps to the function argument. Event delivery addresses the handler by event name; a direct call (`ctx.invoke` / engine `invoke`) declares in its payload which handler to call |
+| handlers (multiple `@on` functions) | yes | Message-handling entries; the event name maps to the function argument. Event delivery and `ctx.dispatch` address the handler by declared event/entry; the venue surface `engine invoke(target, handler, args)` still addresses a handler by name |
 | `interface_schema(args)` | optional | Hand-written metadata (lifecycle); derived from decorators when absent |
 
 **Execution contract**: JSON in (one argument, already decoded into a
@@ -108,9 +95,8 @@ following — each takes one JSON argument and returns a JSON value:
   storage schema errors — there is no ctx.store surface)
 - `ctx.schema(arg)` → the type's persisted interface_schema copy
   (handlers reflecting over their own declared shape)
-- `ctx.invoke({"type": ..., "key": ..., "handler": ..., "args": ...})` → the target
-  Booth's return value (blocking wait through the unified call model;
-  timeout = failure value)
+- `ctx.dispatch({"event": ..., "args": ...})` → the event-addressed call (ADR-0065 §4): the event must be declared in this type's `dispatches`; runs one round and answers the `{booth_type, instance_key, ok|err}` entry list (a failure is an `err` entry, never an omission; an unanswered entry at the deadline is an `err` entry; mode `first` stops at the first non-null success). `ctx.dispatch_async({"event", "args"})` → returns the realm-minted call id (a string) at once; the completion lands as a new job on the caller instance at the declared `reply` entry with `{call_id, event, entries}` (refused by name when the point declares no `reply`)
+- `ctx.submit(job)` → hands a job envelope to the realm's door (ADR-0056, renamed by ADR-0065 §5; a job's realm cannot submit again) and answers the `JobOutcome`
 - `ctx.queue.depth(event)` → this instance's backlog depth on the event's
   queue (a point read of the live Count reduce over mq-data — never a
   scan; the watermark compaction's unfold maintains it); the queue
@@ -172,14 +158,14 @@ def add(args):
     ctx.store(json.dumps({"collection": "counters", "op": "put_document",
                                "key": {"id": 1}, "doc": {"visits": 1}}))   # host fns take a JSON string
     got = ctx.store(json.dumps({"collection": "counters", "op": "get_document", "key": {"id": 1}}))
-    echo = ctx.invoke('{"type": "echo", "key": "k1", "args": {"x": 1}}')
-    return {"stored": got["visits"], "echo": echo["x"]}
+    entries = ctx.dispatch(json.dumps({"event": "echo:call", "args": {"k": "k1", "x": 1}}))
+    return {"stored": got["visits"], "echo": entries[0]["ok"]["x"]}
 
 @on("remove_from_cart")
 def remove(args):
     return {"removed": True}
 
-@on("order.*")          # wildcard: listens to a class of events, singleton instance
+@on("order:*")          # whole-segment wildcard: listens to a class of events, singleton instance
 def audit(args):
     return None
 
@@ -204,14 +190,8 @@ Notes:
   primitive's alias (decorators are its sugar) — **legal during the body
   run (activation) only**; a handler-phase call is an error value (the
   ADR-0043 §3 phase gate)
-- wildcards are prefix-only (`prefix.*`, etcd-style), matching
-  `order.created` but not `order`; wildcard-declared handlers route to
-  the singleton instance
-- **a direct call declares which function to call**: the `ctx.invoke`
-  payload must carry a `handler` field (the function name), and so must
-  engine `invoke(target, handler, args)` — no reserved function names, no
-  implicit entry; when registered without an entry, a module-level
-  `result` variable also works
+- wildcards are whole segments on a segmented name (ADR-0065 §3): `:` / `/` split the name, `*` matches one segment and `**` any depth; a wildcard handler with no declared key routes to the singleton instance
+- **calls are event-addressed**: scripts call `ctx.dispatch` / `ctx.dispatch_async` on a point their type declared in `dispatches` (`ctx.invoke({type, key, handler})` retired); the venue surface `engine invoke(target, handler, args)` still addresses a handler directly; when registered without an entry, a module-level `result` variable also works
 
 ## Steel
 
@@ -226,11 +206,11 @@ Notes:
     (ctx.store (hash "collection" "counters" "op" "put_document"
                           "key" (hash "id" 1) "doc" (hash "visits" 1)))
     (let* ((got (ctx.store (hash "collection" "counters" "op" "get_document" "key" (hash "id" 1))))
-           (echoed (ctx.invoke "{\"type\": \"echo\", \"key\": \"k1\", \"handler\": \"execute\", \"args\": {\"x\": 1}}")))
+           (echoed (ctx.dispatch (hash "event" "echo:call" "args" (hash "k" "k1" "x" 1)))))
       (hash "visits" (hash-ref got "visits")
             "echo" (hash-ref echoed "x")))))
 
-(on "order.*" "" (lambda (args) #t))
+(on "order:*" "" (lambda (args) #t))
 
 ;; lifecycle hooks: ctx.on is the alias of the `on` builtin (ONE primitive,
 ;; ADR-0043 §3); __ reserved names land in the hooks array, not receives

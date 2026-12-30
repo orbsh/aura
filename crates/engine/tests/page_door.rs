@@ -199,7 +199,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
         assert!(
             frames
                 .iter()
-                .any(|f| f["slot"] == "list.n" && f["data"]["source"]["default"] == "land.1"),
+                .any(|f| f["slot"] == "list.n" && f["data"]["source"]["default"] == "land:1"),
             "the page drew the landing's name: {frames:?}"
         );
     }
@@ -208,8 +208,8 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
     Realm::emit(
         &engine.realm,
         None,
-        "ui:land.1",
-        json!({"name": "ui:land.1", "device": "d1", "data": "x"}),
+        "ui:land:1",
+        json!({"name": "ui:land:1", "device": "d1", "data": "x"}),
     )
     .await
     .unwrap();
@@ -234,8 +234,8 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
     Realm::emit(
         &engine.realm,
         None,
-        "ui:land.1",
-        json!({"name": "ui:land.1", "device": "d1", "data": "stale"}),
+        "ui:land:1",
+        json!({"name": "ui:land:1", "device": "d1", "data": "stale"}),
     )
     .await
     .unwrap();
@@ -249,8 +249,8 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
     Realm::emit(
         &engine.realm,
         None,
-        "ui:land.2",
-        json!({"name": "ui:land.2", "device": "d1", "data": "fresh"}),
+        "ui:land:2",
+        json!({"name": "ui:land:2", "device": "d1", "data": "fresh"}),
     )
     .await
     .unwrap();

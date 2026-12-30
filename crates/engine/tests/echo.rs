@@ -741,7 +741,7 @@ def add(args):
 def remove(args):
     return {"removed": True}
 
-@on("order.*")
+@on("order:*")
 def audit(args):
     return None
 "#,
@@ -766,8 +766,8 @@ def audit(args):
         &routes[0].resolution,
         aura_booth::RouteResolution::Singleton
     ));
-    let routes = realm.router.matches("order.created");
-    assert_eq!(routes.len(), 1, "order.* wildcard routed");
+    let routes = realm.router.matches("order:created");
+    assert_eq!(routes.len(), 1, "order:* wildcard routed");
     assert!(realm.router.matches("unrelated").is_empty());
 }
 

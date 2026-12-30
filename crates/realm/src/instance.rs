@@ -251,7 +251,7 @@ impl Realm {
                     subs.push((
                         route.event.clone(),
                         partition,
-                        route.event.ends_with('*'),
+                        aura_booth::event_name::is_pattern(&route.event),
                         route.entry.clone(),
                     ));
                 }
@@ -302,15 +302,17 @@ impl Realm {
                     let mut progressed = false;
                     for (event, part, is_wildcard, names, declared) in &mut queues {
                         if *is_wildcard {
-                            let prefix = event.trim_end_matches('*').to_string();
+                            // ADR-0065: a pattern expands to the concrete names the registry
+                            // has seen that match it on the segment grammar.
+                            let pattern = event.clone();
                             let found = {
                                 let realm = consumer_realm.lock().await;
                                 let vs = realm.mq.clone();
-                                match mq::events_matching(&vs, &prefix) {
+                                match mq::events_matching(&vs, &pattern) {
                                     Ok(found) => found,
                                     Err(e) => {
                                         tracing::warn!(
-                                            error = %e, prefix = %prefix,
+                                            error = %e, pattern = %pattern,
                                             "consumer: the plane cannot list its queues; pass skipped"
                                         );
                                         continue 'poll;

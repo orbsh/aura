@@ -142,15 +142,15 @@ async fn wildcard_route_goes_to_singleton() {
         .await
         .expect("engine boot");
     engine
-        .register(counter_of("audit", &["order.created", "order.cancelled"]))
+        .register(counter_of("audit", &["order:created", "order:cancelled"]))
         .await
         .unwrap();
     {
         let mut r = engine.realm.try_lock().unwrap();
-        r.router.on_wildcard("order.*", "audit");
+        r.router.on_wildcard("order:*", "audit");
     }
 
-    for name in ["order.created", "order.cancelled"] {
+    for name in ["order:created", "order:cancelled"] {
         Realm::emit(
             &engine.realm,
             None,
@@ -162,7 +162,7 @@ async fn wildcard_route_goes_to_singleton() {
         .await
         .unwrap();
     }
-    // "order" alone does not match the "order." prefix (wiki: no dot = no match).
+    // "order" alone does not match the `order:*` pattern (needs one segment).
     Realm::emit(
         &engine.realm,
         None,
@@ -258,25 +258,25 @@ async fn exact_and_wildcard_both_match_deliver_independently() {
         .await
         .expect("engine boot");
     engine
-        .register(counter_of("cart", &["order.created"]))
+        .register(counter_of("cart", &["order:created"]))
         .await
         .unwrap();
     engine
-        .register(counter_of("stats", &["order.created"]))
+        .register(counter_of("stats", &["order:created"]))
         .await
         .unwrap();
     {
         let mut r = engine.realm.try_lock().unwrap();
-        r.router.on("order.created", "cart", "user_id");
-        r.router.on_wildcard("order.*", "stats");
+        r.router.on("order:created", "cart", "user_id");
+        r.router.on_wildcard("order:*", "stats");
     }
 
     Realm::emit(
         &engine.realm,
         None,
-        "order.created",
+        "order:created",
         serde_json::json!({
-            "event": "order.created", "user_id": "alice"
+            "event": "order:created", "user_id": "alice"
         }),
     )
     .await
@@ -359,25 +359,25 @@ async fn one_event_multiple_subscriber_types() {
         .await
         .expect("engine boot");
     engine
-        .register(counter_of("cart", &["order.created"]))
+        .register(counter_of("cart", &["order:created"]))
         .await
         .unwrap();
     engine
-        .register(counter_of("stats", &["order.created"]))
+        .register(counter_of("stats", &["order:created"]))
         .await
         .unwrap();
     {
         let mut r = engine.realm.try_lock().unwrap();
-        r.router.on("order.created", "cart", "user_id");
-        r.router.on("order.created", "stats", "user_id");
+        r.router.on("order:created", "cart", "user_id");
+        r.router.on("order:created", "stats", "user_id");
     }
 
     Realm::emit(
         &engine.realm,
         None,
-        "order.created",
+        "order:created",
         serde_json::json!({
-            "event": "order.created", "user_id": "alice"
+            "event": "order:created", "user_id": "alice"
         }),
     )
     .await
@@ -494,7 +494,7 @@ async fn watermark_compaction_deletes_below_min_cursor() {
 "#;
     for name in ["cart", "stats"] {
         engine
-            .register(BoothType::script(name, "steel", ECHO).on("order.created", "user_id"))
+            .register(BoothType::script(name, "steel", ECHO).on("order:created", "user_id"))
             .await
             .unwrap();
     }
@@ -504,8 +504,8 @@ async fn watermark_compaction_deletes_below_min_cursor() {
         Realm::emit(
             &engine.realm,
             None,
-            "order.created",
-            serde_json::json!({"event": "order.created", "user_id": "u1", "n": i}),
+            "order:created",
+            serde_json::json!({"event": "order:created", "user_id": "u1", "n": i}),
         )
         .await
         .unwrap();
@@ -517,7 +517,7 @@ async fn watermark_compaction_deletes_below_min_cursor() {
         let realm = engine.realm.try_lock().unwrap();
         realm.mq.clone()
     };
-    let eid = mq::event_id_of(&vs, "order.created").unwrap().unwrap();
+    let eid = mq::event_id_of(&vs, "order:created").unwrap().unwrap();
     let part = mq::instance_key_id_of(&vs, "u1").unwrap().unwrap();
     let rows = mq::cursor_rows(&vs, eid, part).unwrap();
     assert_eq!(rows.len(), 2, "two registered subscribers: {rows:?}");
@@ -543,7 +543,7 @@ async fn watermark_compaction_deletes_below_min_cursor() {
     // compaction removed everything below, fall back to min-1 (a rewind
     // just below the watermark suffices — the invariant tested is
     // relative, not tied to a literal starting value).
-    let known: Vec<u64> = mq::backlog(&vs, "order.created", &named("u1"), 0)
+    let known: Vec<u64> = mq::backlog(&vs, "order:created", &named("u1"), 0)
         .unwrap()
         .into_iter()
         .map(|(s, _, _)| s)
@@ -555,7 +555,7 @@ async fn watermark_compaction_deletes_below_min_cursor() {
         // watermark; its length tells us whether below-watermark rows
         // were removed by comparing against the pre-compaction count via
         // delete_before's return on a rewind-free call.
-        mq::backlog(&vs, "order.created", &named("u1"), after)
+        mq::backlog(&vs, "order:created", &named("u1"), after)
             .unwrap()
             .into_iter()
             .map(|(s, _, _)| s)
@@ -571,22 +571,22 @@ async fn watermark_compaction_deletes_below_min_cursor() {
     // rewind pins the old cursor), re-emit (compaction runs on the emit
     // path), then verify rows below the pinned watermark are gone while
     // later rows survive.
-    mq::rewind_cursor(&vs, "order.created", &named("u1"), "cart", first_seq).unwrap();
+    mq::rewind_cursor(&vs, "order:created", &named("u1"), "cart", first_seq).unwrap();
     Realm::emit(
         &engine.realm,
         None,
-        "order.created",
-        serde_json::json!({"event": "order.created", "user_id": "u1", "n": 99}),
+        "order:created",
+        serde_json::json!({"event": "order:created", "user_id": "u1", "n": 99}),
     )
     .await
     .unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     // Trigger compaction explicitly at the true min watermark (2): rows
     // below it are removed; rows at/above survive.
-    aura_realm::Realm::compact_queue_for_test(&engine.realm, "order.created", &named("u1"))
+    aura_realm::Realm::compact_queue_for_test(&engine.realm, "order:created", &named("u1"))
         .await
         .unwrap();
-    let surviving = mq::backlog(&vs, "order.created", &named("u1"), 0).unwrap();
+    let surviving = mq::backlog(&vs, "order:created", &named("u1"), 0).unwrap();
     assert!(
         surviving.iter().all(|(s, _, _)| *s > first_seq),
         "rows at/below the pinned watermark are gone: {surviving:?}"
@@ -608,13 +608,13 @@ async fn wildcard_delivers_to_the_singleton_instance_only() {
         .await
         .expect("engine boot");
     engine
-        .register(counter_of("audit", &["order.created", "order.ping"]))
+        .register(counter_of("audit", &["order:created", "order:ping"]))
         .await
         .unwrap();
     {
         let mut r = engine.realm.try_lock().unwrap();
-        r.router.on_wildcard("order.*", "audit");
-        r.router.on("order.ping", "audit", "user_id");
+        r.router.on_wildcard("order:*", "audit");
+        r.router.on("order:ping", "audit", "user_id");
     }
     // Two NON-singleton instances of the same type: each binds only its own
     // keyed queue (order.ping), never the singleton one.
@@ -634,9 +634,9 @@ async fn wildcard_delivers_to_the_singleton_instance_only() {
     Realm::emit(
         &engine.realm,
         None,
-        "order.created",
+        "order:created",
         serde_json::json!({
-            "event": "order.created", "user_id": "u1"
+            "event": "order:created", "user_id": "u1"
         }),
     )
     .await
@@ -663,7 +663,7 @@ async fn wildcard_delivers_to_the_singleton_instance_only() {
     // the broadcast there would be three: alice's, bob's and the singleton's.
     use aura_realm::mq;
     let vs = engine.realm.try_lock().unwrap().mq.clone();
-    let eid = mq::event_id_of(&vs, "order.created").unwrap().unwrap();
+    let eid = mq::event_id_of(&vs, "order:created").unwrap().unwrap();
     let rows = mq::cursor_rows(&vs, eid, mq::SINGLETON_KEY_ID).unwrap();
     assert_eq!(
         rows.len(),

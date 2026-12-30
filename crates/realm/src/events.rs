@@ -81,6 +81,10 @@ impl Realm {
         // of it. An in-process caller converts here, once; a remote booth's bytes arrive as bytes
         // and are never spelled at all.
         let data: effector_protocol::Payload = data.into();
+        // ADR-0065: `:` and `/` are one separator — the canonical spelling is what the router,
+        // the queue dictionary and the frame carry, so `a:b` and `a/b` are one event throughout.
+        let event = aura_booth::event_name::canonical(event);
+        let event = event.as_str();
         let ephemeral = self_arc.lock().await.is_ephemeral();
         let local = Self::emit_local(self_arc, emitter, event, &data).await;
 

@@ -188,7 +188,7 @@ fn event_route_registry_persists_and_scans_by_booth() {
     // Register two subscribers on one event, one on another; one wildcard.
     mq::route_put(
         &vs,
-        "order.created",
+        "order:created",
         "cart",
         &aura_booth::RouteResolution::Field("user_id".into()),
         false,
@@ -196,7 +196,7 @@ fn event_route_registry_persists_and_scans_by_booth() {
     .unwrap();
     mq::route_put(
         &vs,
-        "order.created",
+        "order:created",
         "stats",
         &aura_booth::RouteResolution::Field("user_id".into()),
         false,
@@ -204,7 +204,7 @@ fn event_route_registry_persists_and_scans_by_booth() {
     .unwrap();
     mq::route_put(
         &vs,
-        "order.*",
+        "order:*",
         "audit",
         &aura_booth::RouteResolution::Singleton,
         true,
@@ -213,7 +213,7 @@ fn event_route_registry_persists_and_scans_by_booth() {
     // Idempotent re-register (hot-swap re-declaration) overwrites, not duplicates.
     mq::route_put(
         &vs,
-        "order.created",
+        "order:created",
         "cart",
         &aura_booth::RouteResolution::Field("user_id".into()),
         false,
@@ -221,7 +221,7 @@ fn event_route_registry_persists_and_scans_by_booth() {
     .unwrap();
 
     // Forward lookup: every subscriber of one event.
-    let subs = mq::routes_of_event(&vs, "order.created").unwrap();
+    let subs = mq::routes_of_event(&vs, "order:created").unwrap();
     assert_eq!(
         subs.len(),
         2,
@@ -239,29 +239,28 @@ fn event_route_registry_persists_and_scans_by_booth() {
     // The retention denominator's test: a wildcard subscriber's cursor must
     // COUNT for the concrete event its pattern matches (the registry stores
     // the pattern, so an exact-id lookup alone would drop it out). The
-    // pattern is `order.*`, whose prefix is `order.` — so the concrete names
-    // it matches live in that namespace; `order.created` does, and a name in
-    // another namespace does not. A concrete name enters the event dictionary
+    // pattern is `order:*` — a whole segment — so `order:created` matches,
+    // and a name without that first segment (`user.created`) does not. A concrete name enters the event dictionary
     // by being emitted or subscribed to (here: the exact route below), which
     // is what `booth_subscribes` resolves; an unknown name has no queue and no
     // cursor, so it answers false before any wildcard is consulted.
     mq::route_put(
         &vs,
-        "order.cancelled",
+        "order:cancelled",
         "cart",
         &aura_booth::RouteResolution::Field("user_id".into()),
         false,
     )
     .unwrap();
     let audit_id = mq::booth_id_of(&vs, "audit").unwrap();
-    assert!(mq::booth_subscribes(&vs, audit_id, "order.created").unwrap());
-    assert!(mq::booth_subscribes(&vs, audit_id, "order.cancelled").unwrap());
+    assert!(mq::booth_subscribes(&vs, audit_id, "order:created").unwrap());
+    assert!(mq::booth_subscribes(&vs, audit_id, "order:cancelled").unwrap());
     assert!(!mq::booth_subscribes(&vs, audit_id, "user.created").unwrap());
     assert!(!mq::booth_subscribes(&vs, audit_id, "never.registered").unwrap());
 
     // Deregistration drops the booth's rows; the other subscriber stays.
     mq::routes_drop_booth(&vs, "cart").unwrap();
-    let subs = mq::routes_of_event(&vs, "order.created").unwrap();
+    let subs = mq::routes_of_event(&vs, "order:created").unwrap();
     assert_eq!(subs.len(), 1, "cart deregistered: {subs:?}");
 }
 

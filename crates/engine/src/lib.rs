@@ -371,6 +371,8 @@ impl Engine {
             // (= singleton delivery; no type-wide default, ADR-0038 §3).
             if let Some(receives) = schema.get("receives").and_then(|r| r.as_object()) {
                 for (event, spec) in receives {
+                    // ADR-0065: an exact receive key is a name, not a pattern.
+                    aura_booth::event_name::validate_name(event).map_err(|e| anyhow::anyhow!("{e}"))?;
                     if let Some(resolve) = spec.get("resolve") {
                         let get = |f: &str| {
                             resolve.get(f).and_then(|v| v.as_str()).ok_or_else(|| {
@@ -450,6 +452,9 @@ impl Engine {
                             "wildcard_receives[{i}]: a pattern string, or an object with `pattern`"
                         ),
                     };
+                    // ADR-0065: a pattern is whole-segment wildcards on a segmented name.
+                    aura_booth::event_name::validate_pattern(pattern)
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
                     booth = booth.on_wildcard(pattern);
                     if let Some(decl) = booth.receives.last_mut() {
                         if let Some(key) = key {

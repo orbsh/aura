@@ -478,6 +478,10 @@ impl okm_core::storage::VirtualStorage for MqStore {
 // ---------------------------------------------------------------------------
 
 fn resolve_event_id(store: &MqStore, name: &str) -> anyhow::Result<u32> {
+    // ADR-0065: the segment form is identity — `a:b` and `a/b` are ONE event, so the dictionary
+    // stores and looks up the canonical spelling.
+    let name = aura_booth::event_name::canonical(name);
+    let name = name.as_str();
     let t = Collection::<MqStore, EventNameKey, EventName>::open(store.clone())?;
     // Exact match through the text index: prefix scan by name, then
     // verify (no delimiter in the index bytes).
@@ -1236,10 +1240,9 @@ pub fn bound_instance_key(
             true
         } else if wildcard {
             match event_name_of(store, rid)? {
-                // The registry stores the PATTERN ("order.*"); the
-                // consumer loop expands it by trimming the trailing
-                // '*' — the same rule applies to the relief valve.
-                Some(pattern) => event.starts_with(pattern.trim_end_matches('*')),
+                // The registry stores the PATTERN; a concrete name matches it on the segment
+                // grammar (ADR-0065) — the same rule the consumer loop expands with.
+                Some(pattern) => aura_booth::event_name::matches(&pattern, event),
                 None => false,
             }
         } else {
@@ -1292,7 +1295,7 @@ pub fn booth_subscribes(store: &MqStore, booth_id: u32, event: &str) -> anyhow::
         }
         if row.wildcard != 0 {
             if let Some(pattern) = event_name_of(store, rid)? {
-                if event.starts_with(pattern.trim_end_matches('*')) {
+                if aura_booth::event_name::matches(&pattern, event) {
                     return Ok(true);
                 }
             }
@@ -1301,16 +1304,16 @@ pub fn booth_subscribes(store: &MqStore, booth_id: u32, event: &str) -> anyhow::
     Ok(false)
 }
 
-/// Every registered event name matching a wildcard PREFIX (the pattern's
-/// concrete instantiations the registry has seen). Prefix scan over the
-/// by_name index + row verify.
-pub fn events_matching(store: &MqStore, prefix: &str) -> anyhow::Result<Vec<String>> {
+/// Every registered concrete event name a wildcard PATTERN matches (ADR-0065: a whole-segment
+/// matcher — `ui:*`, `ui:*:id:*`, `ui:**`). The vocabulary is a declared, bounded set, so a scan
+/// of the name registry filtered through the matcher is the expansion.
+pub fn events_matching(store: &MqStore, pattern: &str) -> anyhow::Result<Vec<String>> {
     let t = Collection::<MqStore, EventNameKey, EventName>::open(store.clone())?;
     let mut out = Vec::new();
-    for hit in t.scan::<__OkmIndex_EventName_by_name>(prefix.as_bytes()) {
+    for hit in t.scan::<__OkmIndex_EventName_by_name>(&[]) {
         let (_, _, row) = hit?;
         if let Some(row) = &row {
-            if row.name.starts_with(prefix) {
+            if aura_booth::event_name::matches(pattern, &row.name) {
                 out.push(row.name.clone());
             }
         }
@@ -1321,6 +1324,9 @@ pub fn events_matching(store: &MqStore, prefix: &str) -> anyhow::Result<Vec<Stri
 
 /// The registered id for an event name (None = never emitted/registered).
 pub fn event_id_of(store: &MqStore, event: &str) -> anyhow::Result<Option<u32>> {
+    // ADR-0065: look the dictionary up in its canonical spelling (separators normalised).
+    let event = aura_booth::event_name::canonical(event);
+    let event = event.as_str();
     let t = Collection::<MqStore, EventNameKey, EventName>::open(store.clone())?;
     for hit in t.scan::<__OkmIndex_EventName_by_name>(event.as_bytes()) {
         let (_, pk, row) = hit?;

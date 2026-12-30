@@ -5,6 +5,8 @@
 **Status:** Accepted（2026-12-04）。记录一个自 ADR-0012 起就如此的形状，并拒绝更便宜的那个；论证所依据的两个案例在 prism ADR-0023 与 gravity ADR-0020。
 **Date:** 2026-12-04
 
+> **勘误（2026-12-30，ADR-0065）：** §1 的通配形状（「末尾 `*` 是唯一通配」、靠 `ends_with('*')` 识别）被取代：事件名是一串分段，`*` 独占一个分段；`:` 与 `/` 是同一个分隔符。receive 声明的其余部分照旧；receive 条目可另带 `priority`。
+
 ## 背景
 
 这个家族里有两个部署在收事件，而它们都没有为此做什么特别的事：prism 的 renderer 拿走每一帧 UI 并送上 socket（prism ADR-0023），gravity 回答一个人的轮次（gravity ADR-0020）。两者都是普通摊位——用 `Engine::register` 注册的 Rust 体，各自只有一条 `receives`。

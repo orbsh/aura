@@ -5,6 +5,8 @@
 **状态：** 已采纳（2026-12-02；已落地，见「已落地」节）。在恰好一处放宽 ADR-0051 的边界 (c)；依赖 effector ADR-0005（job 信封）与 gravity ADR-0019（谁提交）。
 **日期：** 2026-12-02
 
+> **勘误（2026-12-30，ADR-0065）：** 桥键改名为 `ctx.submit(job)`，把 `dispatch` 这个词让给事件侧的调用；门的行径不变。改名随波牵动桥键、induction 的 `Arm::Dispatch`、effector 的 `BridgeOps::dispatch` 与 aura 的 `HostOp::Dispatch`。
+
 ## 背景
 
 ADR-0051 裁定摊位不能造 realm：`RealmSet` 从摊位能调到的任何地方都不可达，因为一个能造 realm 的摊位就能造权力。ADR-0055 留了一个例外并把名字写下了 —— `job.submit` —— 并说它需要自己的记录，因为它是对每个载体都成立的权力放宽。

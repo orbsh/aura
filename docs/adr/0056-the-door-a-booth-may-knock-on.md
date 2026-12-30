@@ -5,6 +5,11 @@
 **Status:** Accepted (2026-12-02; landed — see §Landed). Widens ADR-0051's boundary (c) in exactly one place; depends on effector ADR-0005 (the job envelope) and gravity ADR-0019 (who submits).
 **Date:** 2026-12-02
 
+> **Errata (2026-12-30, ADR-0065):** the bridge key is renamed `ctx.submit(job)` so the event-side
+> call takes the word `dispatch`; the door's behaviour is unchanged. The rename moves the bridge
+> key together with induction's `Arm::Dispatch`, effector's `BridgeOps::dispatch` and aura's
+> `HostOp::Dispatch`.
+
 ## Context
 
 ADR-0051 ruled that a booth cannot create realms: `RealmSet` is not reachable from anything a booth can call, because a booth that could mint a realm could mint authority. ADR-0055 left one exception open and named it — `job.submit` — saying it would need its own record, since it is a widening of authority that applies to every carrier.

@@ -5,6 +5,11 @@
 **Status:** Accepted (2026-12-04). Records a shape the engine has had since ADR-0012 and refuses the cheaper one; the two cases it is argued from live in prism ADR-0023 and gravity ADR-0020.
 **Date:** 2026-12-04
 
+> **Errata (2026-12-30, ADR-0065):** §1's wildcard shape ("a trailing `*` is the only wildcard",
+> recognised by `ends_with('*')`) is replaced by whole-segment wildcards on an event name that is
+> a sequence of segments (`*` occupies one segment; `:` and `/` are one separator). The rest of
+> the receive declaration stands; a receive entry may also carry `priority`.
+
 ## Context
 
 Two deployments in this family receive events, and neither of them does anything unusual to do it: prism's renderer takes every UI frame and puts it on a socket (prism ADR-0023), and gravity answers a person's turn (gravity ADR-0020). Both are ordinary booths — Rust bodies registered with `Engine::register`, one `receives` entry each.

@@ -2,6 +2,11 @@
 
 **Status:** Accepted (2026-09-15)
 
+> **Superseded in part (2026-12-30, ADR-0065):** `emits` is now a declared field of
+> `interface_schema`, and an emit the type did not declare is refused (an error value; the
+> attempt is recorded in the dead ring). The receiver set stays a runtime fact: a declared
+> emit nobody listens to is still a dead-ring `NoRoute`, not a registration error.
+
 ## Context
 
 Phase 4.5c replaces hand-written `emits` declarations with static collection:

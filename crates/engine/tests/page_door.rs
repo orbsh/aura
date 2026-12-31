@@ -94,7 +94,7 @@ async fn a_location_lands_on_the_page_and_its_answer_is_addressed_back() {
     let frames = answer["data"].as_array().expect("an action list");
     assert_eq!(frames[0]["action"], "set");
     assert_eq!(frames[0]["slot"], "counter.count");
-    assert_eq!(frames[0]["data"]["source"]["default"], "/chat");
+    assert_eq!(frames[0]["data"]["slot"]["value"]["default"], "/chat");
 }
 
 const SIGNAL_SCRIPT: &str = r#"
@@ -141,7 +141,7 @@ async fn a_signal_draws_on_open_and_again_when_it_changes() {
         assert!(
             frames
                 .iter()
-                .any(|f| f["slot"] == "counter.count" && f["data"]["source"]["default"] == "0"),
+                .any(|f| f["slot"] == "counter.count" && f["data"]["slot"]["value"]["default"] == "0"),
             "the bound signal draws on open: {frames:?}"
         );
     }
@@ -164,7 +164,7 @@ async fn a_signal_draws_on_open_and_again_when_it_changes() {
             "a change redraws only what changed: {frames:?}"
         );
         assert_eq!(frames[0]["slot"], "counter.count");
-        assert_eq!(frames[0]["data"]["source"]["default"], "1");
+        assert_eq!(frames[0]["data"]["slot"]["value"]["default"], "1");
     }
 }
 
@@ -202,7 +202,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
         assert!(
             frames
                 .iter()
-                .any(|f| f["slot"] == "list.n" && f["data"]["source"]["default"] == "land:1"),
+                .any(|f| f["slot"] == "list.n" && f["data"]["slot"]["value"]["default"] == "land:1"),
             "the page drew the landing's name: {frames:?}"
         );
     }
@@ -221,7 +221,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
         let seen = seen.lock().unwrap();
         let frames = seen[1]["data"].as_array().expect("an action list");
         assert_eq!(frames[0]["slot"], "list.echo");
-        assert_eq!(frames[0]["data"]["source"]["default"], "x");
+        assert_eq!(frames[0]["data"]["slot"]["value"]["default"], "x");
     }
 
     // A turn re-draws the page: the old landing is gone, the new one is live.
@@ -259,7 +259,7 @@ async fn a_landing_answers_one_screen_and_a_turn_ends_it() {
     .unwrap();
     settle(&seen, 4).await;
     let seen = seen.lock().unwrap();
-    assert_eq!(seen[3]["data"][0]["data"]["source"]["default"], "fresh");
+    assert_eq!(seen[3]["data"][0]["data"]["slot"]["value"]["default"], "fresh");
 }
 
 #[cfg(feature = "python")]
@@ -337,7 +337,7 @@ async fn an_island_owns_its_slots_and_a_turn_ends_them() {
             .iter()
             .find(|f| f["slot"] == "__islands__.islands.row-1.count")
             .unwrap_or_else(|| panic!("the island's slot is namespaced: {frames:?}"));
-        assert_eq!(drawn["data"]["source"]["default"], "0");
+        assert_eq!(drawn["data"]["slot"]["value"]["default"], "0");
     }
 
     // A second turn mounts a new instance; the first one is disposed with the drawing.
@@ -365,7 +365,7 @@ async fn an_island_owns_its_slots_and_a_turn_ends_them() {
     settle(&seen, 3).await;
     let seen = seen.lock().unwrap();
     assert_eq!(seen[2]["data"][0]["slot"], "__islands__.islands.row-1.count");
-    assert_eq!(seen[2]["data"][0]["data"]["source"]["default"], "1");
+    assert_eq!(seen[2]["data"][0]["data"]["slot"]["value"]["default"], "1");
 }
 
 const PATCH_SCRIPT: &str = r#"
@@ -407,7 +407,7 @@ async fn a_signal_in_a_drawn_field_patches_that_field_alone() {
         let seen = seen.lock().unwrap();
         let ops = seen[0]["data"].as_array().expect("an action list");
         assert_eq!(ops[0]["action"], "create");
-        assert_eq!(ops[0]["data"]["children"][0]["source"]["default"], "a");
+        assert_eq!(ops[0]["data"]["children"][0]["slot"]["value"]["default"], "a");
     }
 
     Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
@@ -419,7 +419,7 @@ async fn a_signal_in_a_drawn_field_patches_that_field_alone() {
     assert_eq!(ops.len(), 1, "one field, one op: {ops:?}");
     assert_eq!(ops[0]["action"], "patch");
     assert_eq!(ops[0]["slot"], "");
-    assert_eq!(ops[0]["path"], "/children/0/source/default");
+    assert_eq!(ops[0]["path"], "/children/0/slot/value/default");
     assert_eq!(ops[0]["op"], "replace");
     assert_eq!(ops[0]["value"], "b");
 }
@@ -474,7 +474,7 @@ async fn rows_enter_and_leave_by_keyed_ops() {
         assert_eq!(ops[1]["action"], "append");
         assert_eq!(ops[1]["data"]["id"], "b");
         assert_eq!(ops[2]["action"], "create");
-        slot = ops[2]["data"]["children"][0]["source"]["slot"]
+        slot = ops[2]["data"]["children"][0]["slot"]["value"]["name"]
             .as_str()
             .expect("the tiles reads a list slot")
             .to_string();
@@ -545,7 +545,7 @@ async fn a_turn_drops_the_previous_drawings_slots() {
     let second = ops[1]["slot"].as_str().unwrap();
     assert_ne!(second, first.0, "a drawing takes a name nothing else used");
     assert_eq!(ops[3]["action"], "create");
-    assert_eq!(ops[3]["data"]["children"][0]["source"]["slot"], second);
+    assert_eq!(ops[3]["data"]["children"][0]["slot"]["value"]["name"], second);
     assert_eq!(first.1, "a");
 }
 
@@ -556,7 +556,7 @@ const VALS_SCRIPT: &str = r#"
 @page("/card")
 def card(where):
     return [create(frame(text("held"),
-                         source={"slot": "card.state", "scope": "local"}))]
+                         slot={"value": {"name": "card.state", "scope": "local"}}))]
 "#;
 
 #[cfg(feature = "python")]
@@ -597,8 +597,8 @@ async fn a_turn_drops_the_local_names_the_drawing_asked_for() {
             .iter()
             .find(|op| op["action"] == "create")
             .expect("the drawing creates its layout");
-        assert_eq!(tree["data"]["source"]["scope"], json!("local"));
-        assert_eq!(tree["data"]["source"]["slot"], json!("card.state"));
+        assert_eq!(tree["data"]["slot"]["value"]["scope"], json!("local"));
+        assert_eq!(tree["data"]["slot"]["value"]["name"], json!("card.state"));
     }
 
     go().await;
@@ -753,9 +753,9 @@ async fn a_conditional_swaps_one_slot() {
         let ops = seen[0]["data"].as_array().expect("an action list");
         assert_eq!(ops[0]["action"], "set", "the chosen branch is in its slot first: {ops:?}");
         slot = ops[0]["slot"].as_str().expect("a named region slot").to_string();
-        assert_eq!(ops[0]["data"]["source"]["default"], "yes");
+        assert_eq!(ops[0]["data"]["slot"]["value"]["default"], "yes");
         assert_eq!(ops[1]["action"], "create");
-        assert_eq!(ops[1]["data"]["children"][0]["source"]["slot"], slot);
+        assert_eq!(ops[1]["data"]["children"][0]["slot"]["value"]["name"], slot);
     }
 
     Realm::emit(&engine.realm, None, "ui:click", json!({"device": "d1"}))
@@ -767,7 +767,7 @@ async fn a_conditional_swaps_one_slot() {
     assert_eq!(ops.len(), 1, "a swap is one op: {ops:?}");
     assert_eq!(ops[0]["action"], "set");
     assert_eq!(ops[0]["slot"], slot, "the same region, the other branch");
-    assert_eq!(ops[0]["data"]["source"]["default"], "no");
+    assert_eq!(ops[0]["data"]["slot"]["value"]["default"], "no");
 }
 
 const OWNED_SCRIPT: &str = r#"
